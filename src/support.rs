@@ -19,24 +19,48 @@ use std::time::{Duration, Instant};
 
 use mod_api::{
     BlockClick, BlockEntityPart, BlockEntityRef, BlockEntityTickEvent, BlockEntityTicksEvent,
-    BlockPart, Command, CommandArgumentValue, Compound, Flow, GameMode, Hand, Host, HostSide,
-    HostTransaction, Identifier, InteractionResult, ItemPart, ItemPlace, ItemResource, ItemStack,
-    LevelRef, ModContainer, PlayerRef, Registrar, RunModCommandEvent, ServerHost, Tag, Text,
-    UseItemEvent, UseItemOnEvent, UseWithoutItemEvent,
+    BlockPart, BlockSignalEvent, Command, CommandArgumentValue, Compound, EnchantPowerBonusEvent,
+    FLUIDS, Flow, FluidResource, FluidStack, GameMode, Hand, Host, HostSide, HostTransaction,
+    Identifier, InteractionResult, IsSignalSourceEvent, ItemPart, ItemPlace, ItemResource,
+    ItemStack, LevelRef, ModContainer, ModFluidTanks, PlayerRef, Registrar, RunModCommandEvent,
+    ServerHost, Tag, Text, UseItemEvent, UseItemOnEvent, UseWithoutItemEvent,
 };
 
 use crate::runtime::{
     self, ALTAR, Altar, AltarKey, BLOOD_ORB_WEAK, Craft, Inserts, ORB_ALTAR_RANGE,
-    ORB_SACRIFICE_HEALTH, Pending, SLOT, STRUCTURE_CHECK_INTERVAL, capacity_mod, recipe_for,
-    sacrifice_lp, tier,
+    ORB_SACRIFICE_HEALTH, Pending, RuneStats, SLOT, STRUCTURE_CHECK_INTERVAL, recipe_for, tier,
 };
 
-/// The damage type the orb's self-sacrifice deals: the same `minecraft:magic` the retired
-/// console command named, now applied to the resolved entity through the typed hurt path.
-const ORB_SACRIFICE_DAMAGE: &str = "minecraft:magic";
+/// The damage type a sacrifice deals: the same `minecraft:magic` the retired
+/// console command named, applied to the resolved entity through the typed hurt
+/// path (the orb's click and the altar's leech share it).
+const SACRIFICE_DAMAGE: &str = "minecraft:magic";
 
 /// The altar's block entity type, in this mod's namespace (`neovitae:ara_vitae`).
 const ALTAR_TYPE: &str = "ara_vitae";
+/// The altar's own fluid, Essentia Vitae (`neovitae:essentia_vitae`).
+const ESSENTIA_VITAE: &str = "neovitae:essentia_vitae";
+/// The full Essentia Vitae bucket.
+const ESSENTIA_VITAE_BUCKET: &str = "neovitae:essentia_vitae_bucket";
+/// The vanilla empty bucket.
+const BUCKET: &str = "minecraft:bucket";
+/// The transcendent tier's capstone blocks: the two members of the jar's
+/// `neovitae:altar/t6_capstones` tag.
+const CRYSTAL_CLUSTER: &str = "neovitae:crystal_cluster";
+const CRYSTAL_CLUSTER_BRICK: &str = "neovitae:crystal_cluster_brick";
+/// The enchanting power one crystal capstone gives a nearby enchanting table
+/// (`EnchantingPowerBlock.getEnchantPowerBonus`, 15 each).
+const CRYSTAL_ENCHANT_POWER: f32 = 15.0;
+/// One bucket, in millibuckets.
+const BUCKET_MB: u32 = 1000;
+/// The altar's input tank, the one an external vessel fills (upstream's handler index 1).
+const INPUT_TANK: usize = 0;
+/// The altar's output tank, the one an external vessel drains (upstream's handler index 2).
+const OUTPUT_TANK: usize = 1;
+/// The saved key of the engine's fluid list.
+const KEY_FLUIDS: &str = "fluids";
+/// The empty fluid name the engine writes for an empty tank.
+const EMPTY_FLUID: &str = "minecraft:empty";
 /// How long after an insert a take at the same altar is ignored: the engine's other-hand retry
 /// must not undo what the first hand just put in.
 const RETRY_GUARD: Duration = Duration::from_millis(500);
@@ -44,12 +68,22 @@ const RETRY_GUARD: Duration = Duration::from_millis(500);
 // Saved-compound keys (upstream's `saveAdditional`, shortened).
 const KEY_TIER: &str = "tier";
 const KEY_CAP: &str = "cap";
+const KEY_CONSUMPTION: &str = "consumption";
+const KEY_SELF_SACRIFICE: &str = "selfsacrifice";
+const KEY_EFFICIENCY: &str = "efficiency";
+const KEY_TICK_RATE: &str = "tickrate";
+const KEY_DISLOCATION: &str = "dislocation";
+const KEY_CHARGE_AMOUNT: &str = "chargeamount";
+const KEY_CHARGE_CAPACITY: &str = "chargecap";
 const KEY_LP: &str = "lp";
 const KEY_RESERVE: &str = "reserve";
+const KEY_CHARGING: &str = "charging";
 const KEY_PROGRESS: &str = "progress";
 const KEY_COOLDOWN: &str = "cooldown";
 const KEY_RECIPE: &str = "recipe";
 const KEY_CHECK: &str = "check";
+/// The one-tick digital pulse (upstream's `signal`).
+const KEY_SIGNAL: &str = "signal";
 /// Harness counters: how many clicks reached each hook on this altar.
 const KEY_USES: &str = "uses";
 const KEY_RIGHT: &str = "right";
@@ -68,6 +102,10 @@ const INVENTORY_SLOTS: u32 = 36;
 /// takes the clicks and ticks, and the orb's item Part.
 pub fn declare(r: &mut dyn Registrar) {
     let altar = r.block_key(ALTAR);
+    // The altar's own fluid: a declared key is what lets the engine's
+    // `horizon:fluids` capability name it (26.3 has no world fluid for it here)
+    // and its bucket hold it.
+    let _ = r.declare_fluid("essentia_vitae");
     let kind = r
         .block_entity_type(ALTAR_TYPE)
         .blocks(&[ALTAR_TYPE])
@@ -76,8 +114,30 @@ pub fn declare(r: &mut dyn Registrar) {
     r.block_entity_part(&kind, AltarEntity)
         .expect("the altar's block-entity Part attaches to the type this mod just declared");
     r.block_container(&altar, container());
+    r.block_fluids(&altar, altar_fluids());
     let orb = r.item_key(BLOOD_ORB_WEAK);
     r.item_part(orb, Orb);
+    // The crystal capstones give an enchanting table 15 power each
+    // (`EnchantingPowerBlock.getEnchantPowerBonus`).
+    let crystal = r.block_key(CRYSTAL_CLUSTER);
+    r.block_part(crystal, CrystalCluster);
+    let crystal_brick = r.block_key(CRYSTAL_CLUSTER_BRICK);
+    r.block_part(crystal_brick, CrystalClusterBrick);
+}
+
+/// The altar's two I/O tanks, on every face: the input tank is fillable (a bucket,
+/// a neighbour) and the output tank drainable. Their contents live in the block
+/// entity's saved `fluids` list; the main tank is the altar's own `lp`, so it is
+/// not a tank of the capability (upstream's handler also exposes it, read-only,
+/// at index 0).
+fn altar_fluids() -> ModFluidTanks {
+    // `ModFluidTanks` is non-exhaustive: start from its default and set the four fields.
+    let mut fluids = ModFluidTanks::default();
+    fluids.tanks = vec![runtime::BASE_IO_MB, runtime::BASE_IO_MB];
+    fluids.faces = std::array::from_fn(|_| vec![INPUT_TANK, OUTPUT_TANK]);
+    fluids.inputs = vec![INPUT_TANK];
+    fluids.outputs = vec![OUTPUT_TANK];
+    fluids
 }
 
 /// The altar's one slot, reachable from every face, with no menu: a right click still reaches the
@@ -101,8 +161,14 @@ pub fn declare_commands(commands: &mut Vec<Command>) {
         "neovitae lp <pos:block_pos> <amount:integer>",
         2,
     ));
+    // `text` is the greedy kind: an item id contains `:`, which a Brigadier
+    // `word` ends at (the SDK's own note: a value with `:` needs `Greedy`).
     commands.push(Command::op(
-        "neovitae insert <pos:block_pos> <item:word>",
+        "neovitae insert <pos:block_pos> <item:text>",
+        2,
+    ));
+    commands.push(Command::op(
+        "neovitae tank <pos:block_pos> <tank:integer> <amount:integer>",
         2,
     ));
 }
@@ -134,6 +200,75 @@ impl BlockPart for AltarBlock {
         event: &mut UseWithoutItemEvent<'_>,
     ) -> Option<InteractionResult> {
         take(host, event.click)
+    }
+
+    /// A comparator asks the altar whether it reads one (`AraVitaeBlock.hasAnalogOutputSignal`).
+    fn has_analog_output(
+        &self,
+        level: &dyn mod_api::LevelHost,
+        event: &mut mod_api::HasAnalogOutputEvent,
+    ) {
+        if level.state_block(event.state) == Some(ALTAR) {
+            event.output = true;
+        }
+    }
+
+    /// The signal itself (`AraVitaeBlock.getAnalogOutputSignal` answers
+    /// `AraVitaeTile.analogSignal`): the main tank's fill as the altar's tick mirrored it.
+    fn analog_output(
+        &self,
+        level: &dyn mod_api::LevelHost,
+        event: &mut mod_api::AnalogOutputEvent,
+    ) {
+        if level.state_block(event.state) == Some(ALTAR) {
+            event.output = analog_at(
+                event.dimension.key().id(),
+                [event.pos.x, event.pos.y, event.pos.z],
+            );
+        }
+    }
+
+    /// Redstone wire connects to the altar (`AraVitaeBlock.isSignalSource`).
+    fn is_signal_source(&self, level: &dyn mod_api::LevelHost, event: &mut IsSignalSourceEvent) {
+        if level.state_block(event.state) == Some(ALTAR) {
+            event.source = true;
+        }
+    }
+
+    /// The altar's digital signal (`AraVitaeBlock.getSignal`): 15 while the
+    /// one-tick pulse a completed craft set is alive, 0 otherwise, as the
+    /// altar's tick mirrored it. Only the weak query is answered: upstream
+    /// overrides `getSignal`, not `getDirectSignal`.
+    fn block_signal(&self, level: &dyn mod_api::LevelHost, event: &mut BlockSignalEvent) {
+        if level.state_block(event.state) != Some(ALTAR) || event.direct {
+            return;
+        }
+        event.signal = runtime::digital_signal(signal_at(
+            event.dimension.key().id(),
+            [event.pos.x, event.pos.y, event.pos.z],
+        ));
+    }
+}
+
+/// The `crystal_cluster` capstone's block Part: the enchanting power it gives an
+/// enchanting table (`EnchantingPowerBlock.getEnchantPowerBonus`).
+pub struct CrystalCluster;
+
+#[mod_api::horizon_part]
+impl BlockPart for CrystalCluster {
+    fn enchant_power_bonus(&self, _host: &dyn Host, event: &mut EnchantPowerBonusEvent) {
+        event.power = CRYSTAL_ENCHANT_POWER;
+    }
+}
+
+/// The `crystal_cluster_brick` capstone's block Part (the same 15 power; each
+/// block id is attached its own part).
+pub struct CrystalClusterBrick;
+
+#[mod_api::horizon_part]
+impl BlockPart for CrystalClusterBrick {
+    fn enchant_power_bonus(&self, _host: &dyn Host, event: &mut EnchantPowerBonusEvent) {
+        event.power = CRYSTAL_ENCHANT_POWER;
     }
 }
 
@@ -171,6 +306,9 @@ impl BlockEntityPart for AltarEntity {
 /// reserved now — taken out of the clicked hand, components and all — so a request that is
 /// replaced or cannot commit is given back instead of dropped.
 fn insert(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+    if let Some(answer) = use_bucket(host, click) {
+        return Some(answer);
+    }
     let Some(stack) = click.stack.filter(|stack| stack.count() > 0) else {
         // An empty hand: an altar has nothing to put in, so the click goes on to
         // `use_without_item`, which is where the take lives.
@@ -257,6 +395,91 @@ fn count_click(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], key: &
     let _ = entity.merge_data(host, data);
 }
 
+/// The bucket's exchange with the altar's I/O tanks (NeoForge's
+/// `FluidUtil.interactWithFluidHandler`): a full Essentia Vitae bucket fills the
+/// input tank, an empty bucket drains the output tank, and the clicked hand's
+/// bucket becomes the other one. `None` for any other item, or when the tanks
+/// take nothing, so the altar's slot click still runs as upstream's block does.
+fn use_bucket(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+    let stack = click.stack.filter(|stack| stack.count() > 0)?;
+    let id = stack.item().id(&*host);
+    let filling = id == ESSENTIA_VITAE_BUCKET;
+    if !filling && id != BUCKET {
+        return None;
+    }
+    let level = host.level(click.dimension.key().id())?;
+    let pos = click.pos;
+    let key = altar_key(&*host, level, pos)?;
+    let fluid = host.fluid_key(ESSENTIA_VITAE)?;
+    let resource = FluidResource::of(&FluidStack::new(fluid, 1));
+    let tank = if filling { INPUT_TANK } else { OUTPUT_TANK };
+    let to = if filling {
+        BUCKET
+    } else {
+        ESSENTIA_VITAE_BUCKET
+    };
+    // The move and the hand's exchange are one transaction: a tank that takes
+    // less than a bucket (or a hand that cannot be exchanged) changes nothing.
+    let moved = host
+        .transaction(|host, tx| -> Result<(), ()> {
+            let taken = {
+                let Some(tanks) = level.capability(host, &FLUIDS, pos, None) else {
+                    return Err(());
+                };
+                let room = tanks
+                    .capacity(host, tank, &resource)
+                    .saturating_sub(tanks.amount(host, tank));
+                if room < BUCKET_MB {
+                    return Err(());
+                }
+                if filling {
+                    tanks.insert(host, tx, tank, &resource, BUCKET_MB)
+                } else {
+                    tanks.extract(host, tx, tank, &resource, BUCKET_MB)
+                }
+            };
+            if taken < BUCKET_MB {
+                return Err(());
+            }
+            if !exchange_in_hand(host, click, to) {
+                return Err(());
+            }
+            Ok(())
+        })
+        .is_ok();
+    if !moved {
+        return None;
+    }
+    mark_insert(key);
+    Some(InteractionResult::Success)
+}
+
+/// Swaps the clicked hand's one bucket for `to`; a creative player keeps theirs,
+/// as vanilla's buckets do. Answers whether the hand now holds it.
+fn exchange_in_hand(host: &mut dyn ServerHost, click: &BlockClick<'_>, to: &str) -> bool {
+    if host
+        .player(click.player)
+        .and_then(|player| player.game_mode(&*host))
+        == Some(GameMode::Creative)
+    {
+        return true;
+    }
+    let Some(stack) = item_stack(&*host, to, 1) else {
+        return false;
+    };
+    let place = ItemPlace::PlayerHand {
+        player: click.player,
+        hand: click.hand,
+    };
+    let resource = ItemResource::of(&stack);
+    let mut done = false;
+    let _ = host.transaction(|host, tx| {
+        done = place.exchange(host, tx, &resource, 1) == 1;
+        Ok::<(), ()>(())
+    });
+    done
+}
+
 // ---------------------------------------------------------------------------
 // The orb
 // ---------------------------------------------------------------------------
@@ -341,40 +564,160 @@ fn tick(host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
     }
     settle_request(host, &key, &mut event.entity.items);
     let mut altar = read_altar(&event.entity.nbt);
+    // Upstream clears the one-tick signal at the top of every tick
+    // (`AraVitaeTile.tick`); a completed craft below sets it again.
+    altar.signal = false;
     settle_sacrifice(host, &key, &mut altar);
     let check = read_int(&event.entity.nbt, KEY_CHECK).wrapping_add(1);
     if check % STRUCTURE_CHECK_INTERVAL == 0 || altar.tier < 0 {
-        let (found, modifier) = scan(&*host, level, event.pos);
-        altar.set_structure(found, modifier);
+        let (found, stats) = scan(&*host, level, event.pos);
+        altar.set_structure(found, stats);
     }
+    // The slot's recipe, matched once: it is also the altar's busy state for the
+    // fluid step (`isActive` upstream: a matched recipe, or orb filling, which
+    // this port does not do). A cooldown altar is not active.
+    let held = event.entity.items[SLOT].clone();
+    let recipe = held.as_ref().and_then(|stack| {
+        recipe_for(&stack.item().id(&*host), altar.tier, |tag, item| {
+            in_tag(&*host, item, tag)
+        })
+    });
+    let active = altar.cooldown == 0 && recipe.is_some();
+    // Every `tick_rate` ticks the altar moves its I/O fluid: input -> main ->
+    // output, and while it is idle the main tank -> the charging tank
+    // (`AraVitaeTile.tick` calls `tickFluidTransfer` on that period).
+    if altar.fluid_due(check) {
+        altar.transfer_fluids(active);
+    }
+    // The reserve tops the main tank back up every tick, before the crafting
+    // loop reads it (`AraVitaeTile.tick` calls `tickReserve` first).
+    altar.move_reserve();
     if altar.cooldown > 0 {
         altar.cooldown -= 1;
     }
-    if let Some(stack) = event.entity.items[SLOT].clone()
+    if let Some(stack) = held
         && altar.cooldown == 0
     {
-        let recipe = recipe_for(&stack.item().id(&*host), altar.tier, |tag, item| {
-            in_tag(&*host, item, tag)
-        });
-        if altar.craft_tick(recipe, i32::try_from(stack.count()).unwrap_or(1)) == Craft::Done
-            && let Some(recipe) = recipe
-            && let Some(output) = item_stack(&*host, recipe.output, stack.count())
+        let count = i32::try_from(stack.count()).unwrap_or(1);
+        // The tier-0 bootstrap leech: a tier-0 recipe short of LP drains the
+        // nearby players every fifth tick (`AraVitaeTile.tickRecipeCrafting`).
+        if let Some(recipe) = recipe
+            && recipe.min_tier == 0
+            && runtime::leech_due(check)
+            && altar.short_of_lp(recipe, count)
         {
-            event.entity.items[SLOT] = Some(output);
+            leech_nearby_players(host, event.pos, &mut altar);
+        }
+        if altar.craft_tick(recipe, count) == Craft::Done {
+            if let Some(recipe) = recipe
+                && let Some(output) = item_stack(&*host, recipe.output, stack.count())
+            {
+                event.entity.items[SLOT] = Some(output);
+            }
+            // `completeCrafting`: a craft on an altar standing on a
+            // PULSE_ON_CRAFTING block (a redstone lamp or a note block) sets
+            // the one-tick signal the block answers.
+            let below = [event.pos[0], event.pos[1] - 1, event.pos[2]];
+            if let Some(block) = block_id(&*host, level, below) {
+                altar.signal = runtime::pulse_on_crafting(&block);
+            }
         }
     }
     write_altar(&mut event.entity.nbt, &altar, check);
+    publish_analog(host, level, event.pos, altar.analog_signal());
+    publish_signal(host, level, event.pos, altar.signal);
 }
 
-/// The altar's tier and the capacity multiplier of the runes standing at its layout's `upgrade`
-/// positions (`AltarUtil.getTier` + `scanForRunes` + `calculateStats`).
-fn scan(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> (i32, f32) {
+// ---------------------------------------------------------------------------
+// The comparator mirror
+// ---------------------------------------------------------------------------
+
+/// The comparator strength each altar last published, keyed by dimension and position.
+/// The `analog_output` hook is handed a `LevelHost` only, which cannot reach a block
+/// entity, so the altar's tick mirrors its own answer here (the `actuallyadditions`
+/// pattern).
+type AnalogCache = std::collections::HashMap<(String, [i32; 3]), i32>;
+
+fn analog_cache() -> &'static Mutex<AnalogCache> {
+    static ANALOG: OnceLock<Mutex<AnalogCache>> = OnceLock::new();
+    ANALOG.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The strength a comparator at `pos` reads from the altar in `dimension`, 0..15.
+fn analog_at(dimension: &str, pos: [i32; 3]) -> i32 {
+    analog_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(dimension.to_owned(), pos))
+        .copied()
+        .unwrap_or(0)
+        .clamp(0, 15)
+}
+
+/// Publish the altar's comparator strength. A change wakes the comparators beside it
+/// (`Level.updateNeighbourForOutputSignal`): without it a signal that changed while the
+/// block state did not would never be re-read.
+fn publish_analog(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], strength: i32) {
+    let dimension = level.dimension().id(&*host).unwrap_or_default();
+    let changed = {
+        let mut map = analog_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.insert((dimension, pos), strength) != Some(strength)
+    };
+    let update = mod_api::NeighbourUpdate::OutputSignal;
+    if changed && let Some(state) = level.block_state(&*host, pos) {
+        let _ = level.update_neighbors(host, pos, state, update);
+    }
+}
+
+/// The one-tick pulse each altar last published, keyed like [`AnalogCache`]: the
+/// `block_signal` hook is handed a `LevelHost` only, so the altar's tick mirrors
+/// its own answer instead of reading the block entity (upstream reads
+/// `altar.isSignaling()` live).
+type SignalCache = std::collections::HashMap<(String, [i32; 3]), bool>;
+
+fn signal_cache() -> &'static Mutex<SignalCache> {
+    static SIGNAL: OnceLock<Mutex<SignalCache>> = OnceLock::new();
+    SIGNAL.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Whether the altar in `dimension` at `pos` is pulsing right now.
+fn signal_at(dimension: &str, pos: [i32; 3]) -> bool {
+    signal_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(dimension.to_owned(), pos))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Publish the altar's pulse and, on a change, wake its neighbours: upstream's
+/// `setSignaling` calls `updateNeighborsAt`, and without it the dust would keep
+/// the old power (the block state does not change).
+fn publish_signal(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], signaling: bool) {
+    let dimension = level.dimension().id(&*host).unwrap_or_default();
+    let changed = {
+        let mut map = signal_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.insert((dimension, pos), signaling) != Some(signaling)
+    };
+    let update = mod_api::NeighbourUpdate::Neighbours;
+    if changed && let Some(state) = level.block_state(&*host, pos) {
+        let _ = level.update_neighbors(host, pos, state, update);
+    }
+}
+
+/// The altar's tier and the runes' modifiers at its layout's `upgrade` positions
+/// (`AltarUtil.getTier` + `scanForRunes` + `calculateStats`).
+fn scan(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> (i32, RuneStats) {
     let found = tier(|offset| block_id(host, level, add(pos, offset)));
     let Ok(index) = usize::try_from(found) else {
-        return (found, 1.0);
+        return (found, RuneStats::NONE);
     };
     let Some(layout) = runtime::TIERS.get(index).copied() else {
-        return (found, 1.0);
+        return (found, RuneStats::NONE);
     };
     let runes: Vec<String> = layout
         .iter()
@@ -382,7 +725,7 @@ fn scan(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> (i32, f32) {
         .filter_map(|component| block_id(host, level, add(pos, component.offset)))
         .collect();
     let borrowed: Vec<&str> = runes.iter().map(String::as_str).collect();
-    (found, capacity_mod(&borrowed))
+    (found, RuneStats::of(&borrowed))
 }
 
 /// The level the server is ticking now: the one a block-entity tick runs in.
@@ -599,33 +942,92 @@ fn settle_sacrifice(host: &mut dyn ServerHost, key: &AltarKey, altar: &mut Altar
     let Some(player) = host.player(uuid) else {
         return;
     };
-    let before = health_of(&*host, player);
     // Address the resolved player entity, never a name interpolated into a command: a name from
     // an offline-mode login may carry selector punctuation (`@e`, `@a`), which would let one
     // player redirect the console-level damage to someone else. `LivingRef::hurt` is the typed
     // path the engine's own hurt takes (damage type, armour, cooldown and hurt hooks kept).
-    let taken = player
-        .entity()
-        .hurt(
-            host,
-            ORB_SACRIFICE_DAMAGE,
-            ORB_SACRIFICE_HEALTH as f32,
-            None,
-            None,
-        )
-        .unwrap_or(false);
-    let after = health_of(&*host, player);
-    let lost = match (before, after, taken) {
-        (Some(before), Some(after), true) => (before - after).max(0.0),
-        _ => 0.0,
-    };
-    let credited = sacrifice_lp(lost.round() as i32);
-    altar.add_lp(credited);
+    let lost = take_sacrifice(host, player, ORB_SACRIFICE_HEALTH as f32).unwrap_or(0.0);
+    altar.add_self_sacrifice(lost.round() as i32);
 }
 
 fn health_of(host: &dyn Host, player: PlayerRef) -> Option<f32> {
     let living = host.living(player.entity())?;
     living.health(host)
+}
+
+// ---------------------------------------------------------------------------
+// The tier-0 bootstrap leech
+// ---------------------------------------------------------------------------
+
+/// Drains the nearby players a short tier-0 altar needs (`AraVitaeTile.leechNearbyPlayers`):
+/// every survival player in the altar's 4-block box, above three health and carrying no blood
+/// orb loses one health, and the health actually lost is credited as LP (the self-sacrifice
+/// runes included, as upstream's `addSacrificeEV`).
+fn leech_nearby_players(host: &mut dyn ServerHost, pos: [i32; 3], altar: &mut Altar) {
+    for player in host.players().server_players() {
+        if player
+            .game_mode(&*host)
+            .is_some_and(|mode| matches!(mode, GameMode::Creative | GameMode::Spectator))
+        {
+            continue;
+        }
+        if player.entity().permanently_invulnerable(&*host) == Some(true) {
+            continue;
+        }
+        let Some(at) = player.entity().position(&*host) else {
+            continue;
+        };
+        if !runtime::in_leech_range(pos, at) {
+            continue;
+        }
+        let Some(living) = host.living(player.entity()) else {
+            continue;
+        };
+        let Some(health) = living.health(&*host) else {
+            continue;
+        };
+        if health <= runtime::BOOTSTRAP_LEECH_FLOOR || has_blood_orb(&*host, player) {
+            continue;
+        }
+        let Some(lost) = take_sacrifice(host, player, runtime::BOOTSTRAP_LEECH_HP) else {
+            continue;
+        };
+        if lost <= 0.0 {
+            continue;
+        }
+        let lp = altar.leech_lp(lost);
+        altar.add_lp(lp);
+    }
+}
+
+/// Whether the player carries a blood orb anywhere in their inventory
+/// (`hasBloodOrb`): any orb of the mod's family blocks the leech.
+fn has_blood_orb(host: &dyn Host, player: PlayerRef) -> bool {
+    player
+        .inventory_slots(host)
+        .unwrap_or_default()
+        .iter()
+        .any(|(_, stack)| runtime::is_blood_orb(&stack.item().id(host)))
+}
+
+/// Upstream's `AltarUtil.takeSacrifice`: lift the absorption shield, clear the hurt cooldown,
+/// hurt for `amount`, put the shield back; answers the health actually lost.
+fn take_sacrifice(host: &mut dyn ServerHost, player: PlayerRef, amount: f32) -> Option<f32> {
+    let living = host.living(player.entity())?;
+    let before = living.health(&*host)?;
+    let shield = living.absorption(&*host).unwrap_or(0.0);
+    if shield > 0.0 {
+        let _ = living.set_absorption(host, 0.0);
+    }
+    let _ = player.entity().set_invulnerable_time(host, 0);
+    let _ = player
+        .entity()
+        .hurt(host, SACRIFICE_DAMAGE, amount, None, None);
+    if shield > 0.0 {
+        let _ = living.set_absorption(host, shield);
+    }
+    let after = health_of(&*host, player).unwrap_or(before);
+    Some((before - after).max(0.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -696,7 +1098,7 @@ pub fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>
             say(host, &line);
         }
         Some("insert") => {
-            let (Some(pos), Some(item)) = (block_pos(invocation, "pos"), word(invocation, "item"))
+            let (Some(pos), Some(item)) = (block_pos(invocation, "pos"), text(invocation, "item"))
             else {
                 say(host, "usage: /neovitae insert <x> <y> <z> <item>");
                 return Flow::Cancel;
@@ -718,7 +1120,60 @@ pub fn run_command(host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>
                 &format!("Ara Vitae at {pos:?}: insert {item} -> {placed}"),
             );
         }
-        _ => say(host, "usage: /neovitae altar|lp|insert ..."),
+        Some("tank") => {
+            let (Some(pos), Some(tank), Some(amount)) = (
+                block_pos(invocation, "pos"),
+                integer(invocation, "tank"),
+                integer(invocation, "amount"),
+            ) else {
+                say(host, "usage: /neovitae tank <x> <y> <z> <tank> <amount>");
+                return Flow::Cancel;
+            };
+            let Some(level) = level else {
+                say(host, &format!("{pos:?} is not an Ara Vitae."));
+                return Flow::Cancel;
+            };
+            let Some(entity) = altar_entity(&*host, level, pos) else {
+                say(host, &format!("{pos:?} is not an Ara Vitae."));
+                return Flow::Cancel;
+            };
+            let Some(mut data) = entity.data(&*host) else {
+                say(host, &format!("{pos:?} is not an Ara Vitae."));
+                return Flow::Cancel;
+            };
+            let mut altar = read_altar(&data);
+            let wanted = match tank {
+                0 | 1 => amount.clamp(0, altar.io_capacity()),
+                2 => amount.clamp(0, altar.charging_capacity()),
+                _ => {
+                    say(
+                        host,
+                        "usage: /neovitae tank <x> <y> <z> <tank: 0 input, 1 output, 2 charging> <amount>",
+                    );
+                    return Flow::Cancel;
+                }
+            };
+            match tank {
+                0 => altar.input = wanted,
+                1 => altar.output = wanted,
+                _ => altar.charging = wanted,
+            }
+            let capacity = if tank == 2 {
+                altar.charging_capacity()
+            } else {
+                altar.io_capacity()
+            };
+            let check = read_int(&data, KEY_CHECK);
+            write_altar(&mut data, &altar, check);
+            let wrote = entity.merge_data(host, data).is_ok();
+            let line = if wrote {
+                format!("Ara Vitae at {pos:?}: tank {tank} set to {wanted}/{capacity}.")
+            } else {
+                format!("{pos:?} is not an Ara Vitae.")
+            };
+            say(host, &line);
+        }
+        _ => say(host, "usage: /neovitae altar|lp|insert|tank ..."),
     }
     Flow::Cancel
 }
@@ -736,8 +1191,8 @@ fn block_pos(invocation: &mod_api::CommandInvocation, name: &str) -> Option<[i32
     }
 }
 
-/// A `word` argument.
-fn word<'a>(invocation: &'a mod_api::CommandInvocation, name: &str) -> Option<&'a str> {
+/// A `word` or greedy `text` argument.
+fn text<'a>(invocation: &'a mod_api::CommandInvocation, name: &str) -> Option<&'a str> {
     match invocation.argument(name)? {
         CommandArgumentValue::String(word) => Some(word.as_str()),
         _ => None,
@@ -777,7 +1232,7 @@ fn readout(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> String 
     };
     let time = level.game_time(&*host).unwrap_or(0);
     format!(
-        "Ara Vitae at {pos:?}: tier {}, lp {}/{}, reserve {}, progress {}, slots {}, slot {}, clicks {}/{}, t={}",
+        "Ara Vitae at {pos:?}: tier {}, lp {}/{}, reserve {}, progress {}, slots {}, slot {}, clicks {}/{}, in {}/{}, out {}/{}, charge {}/{}, t={}",
         altar.tier,
         altar.lp,
         altar.capacity(),
@@ -787,6 +1242,12 @@ fn readout(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3]) -> String 
         slot,
         read_int(&data, KEY_USES),
         read_int(&data, KEY_RIGHT),
+        altar.input,
+        altar.io_capacity(),
+        altar.output,
+        altar.io_capacity(),
+        altar.charging,
+        altar.charging_capacity(),
         time
     )
 }
@@ -883,25 +1344,56 @@ fn inserted_recently(key: &AltarKey) -> bool {
 
 /// The altar's saved state, as the block entity's compound holds it.
 fn read_altar(nbt: &Compound) -> Altar {
-    Altar {
+    let (input, output) = read_tanks(nbt);
+    let saved_tick = read_int_or(nbt, KEY_TICK_RATE, runtime::BASE_TICK_RATE);
+    let tick_rate = if saved_tick < runtime::MIN_TICK_RATE {
+        runtime::BASE_TICK_RATE
+    } else {
+        saved_tick
+    };
+    let mut altar = Altar {
         tier: read_int(nbt, KEY_TIER),
-        capacity_mod: read_float(nbt, KEY_CAP).max(0.0),
+        capacity_mod: read_float(nbt, KEY_CAP, 1.0).max(0.0),
+        consumption_mod: read_float(nbt, KEY_CONSUMPTION, 0.0).max(0.0),
+        self_sacrifice_mod: read_float(nbt, KEY_SELF_SACRIFICE, 0.0).max(0.0),
+        efficiency_mod: read_float(nbt, KEY_EFFICIENCY, 1.0).max(0.0),
+        tick_rate,
+        dislocation: read_float(nbt, KEY_DISLOCATION, 1.0).max(0.0),
+        charge_amount_mod: read_float(nbt, KEY_CHARGE_AMOUNT, 0.0).max(0.0),
+        charge_capacity_mod: read_float(nbt, KEY_CHARGE_CAPACITY, 0.0).max(0.0),
         lp: read_int(nbt, KEY_LP),
         reserve: read_int(nbt, KEY_RESERVE),
+        input,
+        output,
+        charging: read_int(nbt, KEY_CHARGING),
         progress: read_int(nbt, KEY_PROGRESS),
         cooldown: read_int(nbt, KEY_COOLDOWN),
         recipe: recipe_id(nbt),
-    }
+        signal: read_bool(nbt, KEY_SIGNAL),
+    };
+    altar.input = altar.input.clamp(0, altar.io_capacity());
+    altar.output = altar.output.clamp(0, altar.io_capacity());
+    altar
 }
 
 /// Writes the altar's state back into the block entity's compound.
 fn write_altar(nbt: &mut Compound, altar: &Altar, check: i32) {
     write_int(nbt, KEY_TIER, altar.tier);
     write_float(nbt, KEY_CAP, altar.capacity_mod);
+    write_float(nbt, KEY_CONSUMPTION, altar.consumption_mod);
+    write_float(nbt, KEY_SELF_SACRIFICE, altar.self_sacrifice_mod);
+    write_float(nbt, KEY_EFFICIENCY, altar.efficiency_mod);
+    write_int(nbt, KEY_TICK_RATE, altar.tick_rate);
+    write_float(nbt, KEY_DISLOCATION, altar.dislocation);
+    write_float(nbt, KEY_CHARGE_AMOUNT, altar.charge_amount_mod);
+    write_float(nbt, KEY_CHARGE_CAPACITY, altar.charge_capacity_mod);
     write_int(nbt, KEY_LP, altar.lp);
     write_int(nbt, KEY_RESERVE, altar.reserve);
+    write_int(nbt, KEY_CHARGING, altar.charging);
     write_int(nbt, KEY_PROGRESS, altar.progress);
     write_int(nbt, KEY_COOLDOWN, altar.cooldown);
+    write_bool(nbt, KEY_SIGNAL, altar.signal);
+    write_tanks(nbt, altar.input, altar.output);
     match altar.recipe {
         Some(id) => {
             nbt.insert(KEY_RECIPE.into(), Tag::String(id.into()));
@@ -927,16 +1419,66 @@ fn recipe_id(nbt: &Compound) -> Option<&'static str> {
 }
 
 fn read_int(nbt: &Compound, key: &str) -> i32 {
+    read_int_or(nbt, key, 0)
+}
+
+/// A Java `boolean` in the compound is a byte (1 true, 0 false).
+fn read_bool(nbt: &Compound, key: &str) -> bool {
+    matches!(nbt.get(&key.into()), Some(Tag::Byte(value)) if *value != 0)
+}
+
+fn write_bool(nbt: &mut Compound, key: &str, value: bool) {
+    nbt.insert(key.into(), Tag::Byte(i8::from(value)));
+}
+
+fn read_int_or(nbt: &Compound, key: &str, default: i32) -> i32 {
     match nbt.get(&key.into()) {
         Some(Tag::Int(value)) => *value,
-        _ => 0,
+        _ => default,
     }
 }
 
-fn read_float(nbt: &Compound, key: &str) -> f32 {
+/// The altar's two I/O tanks from its saved `fluids` list: the pin's shape, one
+/// `{Fluid, Amount}` compound per tank in declaration order (input, output).
+fn read_tanks(nbt: &Compound) -> (i32, i32) {
+    let Some(Tag::List(entries)) = nbt.get(&KEY_FLUIDS.into()) else {
+        return (0, 0);
+    };
+    let amount = |index: usize| match entries.get(index) {
+        Some(Tag::Compound(entry)) => match entry.get(&"Amount".into()) {
+            Some(Tag::Int(amount)) => (*amount).max(0),
+            _ => 0,
+        },
+        _ => 0,
+    };
+    (amount(INPUT_TANK), amount(OUTPUT_TANK))
+}
+
+/// Both I/O tanks back in the pin's shape. The engine writes the list itself on a
+/// capability insert or extract; this writer is for the altar's own moves and the
+/// harness command.
+fn write_tanks(nbt: &mut Compound, input: i32, output: i32) {
+    let entry = |amount: i32| {
+        let mut entry = Compound::new();
+        let fluid = if amount > 0 {
+            ESSENTIA_VITAE.into()
+        } else {
+            EMPTY_FLUID.into()
+        };
+        entry.insert("Fluid".into(), Tag::String(fluid));
+        entry.insert("Amount".into(), Tag::Int(amount));
+        Tag::Compound(entry)
+    };
+    nbt.insert(
+        KEY_FLUIDS.into(),
+        Tag::List(vec![entry(input), entry(output)]),
+    );
+}
+
+fn read_float(nbt: &Compound, key: &str, default: f32) -> f32 {
     match nbt.get(&key.into()) {
         Some(Tag::Float(bits)) => f32::from_bits(*bits),
-        _ => 1.0,
+        _ => default,
     }
 }
 
@@ -966,7 +1508,7 @@ mod tests {
     }
 
     #[test]
-    fn the_commands_are_the_three_this_port_documents() {
+    fn the_commands_are_the_four_this_port_documents() {
         let mut commands = Vec::new();
         declare_commands(&mut commands);
         let usages: Vec<(&str, u8)> = commands
@@ -978,7 +1520,11 @@ mod tests {
             vec![
                 ("neovitae altar <pos:block_pos>", 0),
                 ("neovitae lp <pos:block_pos> <amount:integer>", 2),
-                ("neovitae insert <pos:block_pos> <item:word>", 2),
+                ("neovitae insert <pos:block_pos> <item:text>", 2),
+                (
+                    "neovitae tank <pos:block_pos> <tank:integer> <amount:integer>",
+                    2
+                ),
             ]
         );
     }
@@ -988,17 +1534,50 @@ mod tests {
         let altar = Altar {
             tier: 1,
             capacity_mod: 1.8,
+            consumption_mod: 0.4,
+            self_sacrifice_mod: 0.2,
+            efficiency_mod: 0.7225,
+            tick_rate: 16,
+            dislocation: 1.44,
+            charge_amount_mod: 14.0,
+            charge_capacity_mod: 4.0,
             lp: 12_345,
             reserve: 4_000,
+            input: 500,
+            output: 250,
+            charging: 2_000,
             progress: 200,
             cooldown: 17,
             recipe: Some("weak_blood_orb"),
+            signal: true,
         };
         let mut nbt = Compound::new();
         write_altar(&mut nbt, &altar, 42);
         assert_eq!(read_altar(&nbt), altar);
         assert_eq!(read_int(&nbt, KEY_CHECK), 42);
         assert_eq!(read_int(&nbt, KEY_TIER), 1);
+    }
+
+    #[test]
+    fn the_io_tanks_round_trip_through_the_altars_saved_compound() {
+        let mut nbt = Compound::new();
+        write_altar(
+            &mut nbt,
+            &Altar {
+                input: 750,
+                output: 250,
+                ..Altar::new()
+            },
+            0,
+        );
+        assert_eq!(read_tanks(&nbt), (750, 250));
+        let altar = read_altar(&nbt);
+        assert_eq!((altar.input, altar.output), (750, 250));
+        assert_eq!(
+            read_tanks(&Compound::new()),
+            (0, 0),
+            "a fresh altar has no fluid"
+        );
     }
 
     #[test]

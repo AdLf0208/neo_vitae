@@ -1,15 +1,26 @@
 id = "neovitae"
 name = "Neo Vitae"
-version = "0.2.2"
-description = """A port of Neo Vitae for Horizon: the Ara Vitae blood altar, the Capacity Rune family and the
-Novicius Orb of Vitae. The altar is a block entity with a 10,000 x capacity-modifier LP tank, a tier
-validated from the runes standing around it (weak: the altar alone; apprentice: the altar plus eight
-runes at y-1), a one-slot crafting loop that draws LP a tick (a diamond becomes a weak orb for 2,000
-LP), and click insert/take. The orb, right-clicked within five blocks of an altar, trades health for
-LP: creative fills the altar's room, survival pays 200 LP for two health. /neovitae altar|lp|insert
-are harness readouts (upstream has no commands). The mage and higher tiers, the other twenty rune
-types, the altar's fluid I/O and redstone, the crafting tree above the altar, Anima and the rituals
-are not ported yet."""
+version = "0.2.19"
+description = """A port of Neo Vitae for Horizon: the Ara Vitae blood altar, a growing family of altar runes
+(capacity, speed, self-sacrifice, efficiency, acceleration, dislocation, charging and their
+reinforced rune_2_ twins) and the Novicius Orb of Vitae. The altar is a block entity with a
+10,000 x capacity-modifier LP tank, a tier validated from the runes standing around it (weak: the
+altar alone; apprentice: the altar plus eight runes at y-1; mage: twenty-four runes and four
+blood-stained-glass capstones; master: fifty-two runes, the same t3 capstones and four
+bloodstone-brick capstones; archmage: a hundred runes, the same t3/t4 capstones and four
+hellforged-block t5 capstones; transcendent: a hundred and seventy-two runes, four
+crystal-cluster t6 capstones at y+3 and thirty-six optional pillar positions), a one-slot crafting loop that draws LP
+a tick (a diamond becomes a weak orb for 2,000 LP, an empty bucket a full Essentia Vitae bucket
+for 1,000) and bleeds progress back when dry (slower with
+efficiency runes), click insert/take, and two fluid I/O tanks: the input is filled by a bucket or a
+pipe, and every tick period the altar moves it into the main tank and the main tank into the output
+(acceleration runes shorten the period, dislocation runes widen each step). The orb, right-clicked
+within five blocks of an altar, trades health for LP: creative fills the altar's room, survival pays
+200 LP for two health. /neovitae altar|lp|insert|tank are harness readouts (upstream has no
+commands). A comparator beside the altar reads its main tank, and a completed craft on an altar
+standing on a redstone lamp or note block pulses a 15 signal for one tick. The orb
+and sacrifice runes, the crafting tree above the altar, Anima and the rituals are
+not ported yet."""
 authors = ["Saereth", "WayofTime", "AdLf0208"]
 # The original's licence: MIT (breakinblocks/NeoVitae, read from the 1.1.51 jar's
 # META-INF/neoforge.mods.toml); its text and copyright notice travel inside the package as
@@ -22,11 +33,11 @@ api = "0.2"
 # player's integrated server belongs to the client installation, so "both".
 side = "both"
 # The one shared value every manifest carries ("May add blocks, items, mob effects and entity
-# types"): this package declares the altar and the three rune blocks, their items, loot, the recipe
+# types"): this package declares the altar and its rune blocks, their items, loot, the recipe
 # tags, the creative tab and the altar's block entity type.
 capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "0a875da91dbb0fdcb7ba8c42c11341aa229af51a"
+horizon = "7ec3f5b46c2cd06bff377e8080bffef3e7edff19"
 mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
