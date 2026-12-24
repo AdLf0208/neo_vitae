@@ -220,12 +220,18 @@
 #     apprentice ring leaves the ghast tear working with no progress
 #     (minTier 2) - the in-run differential; the carried scribe tool
 #     registers in the inventory.
+#  AV the tenebrae_tool altar recipe: one coal block (the built-in
+#     c:storage_blocks/coal tag) in a master altar holding exactly 2,000 LP
+#     becomes the carried neovitae:tenebrae_scribe_tool x1 with the tank at 0
+#     after 100 ticks (20 a tick), while the same insert on the mage ring
+#     leaves the coal block working with no progress (minTier 3) - the in-run
+#     differential; the carried scribe tool registers in the inventory.
 #
 # CONTROL_GAME=<an unmodified horizon-client> launches that instead and asserts
 # the altar item and block are unknown there, so the phases above prove the mod.
 #
-# SELFTEST=1 flips AU's crafted slot (it must have been
-# neovitae:air_scribe_tool x1; asserting the ghast tear instead), so the
+# SELFTEST=1 flips AV's crafted slot (it must have been
+# neovitae:tenebrae_scribe_tool x1; asserting the coal block instead), so the
 # inverted run must FAIL, proving the scenario can fail.
 set -Eeuo pipefail
 export LC_ALL=C
@@ -284,6 +290,9 @@ SPIKES_CRAFT_TICKS=120
 # The water scribe tool: 1,000 LP at 5 a tick is exactly 200 ticks (plus a
 # readout margin).
 SCRIBE_CRAFT_TICKS=220
+# The Tenebrae scribe tool: 2,000 LP at 20 a tick is exactly 100 ticks (plus a
+# readout margin).
+TENEBRAE_CRAFT_TICKS=140
 # The window both halves of the speed differential use: four speed runes need
 # 112 ticks for the 2,000 LP orb (18 LP a tick), the capacity ring needs 200.
 CRAFT_WINDOW=130
@@ -959,7 +968,7 @@ upgrade_ring "$AX" "$ALTAR_Y" 0 0 neovitae:rune_blank
 say "neovitae insert $AX $ALTAR_Y 0 minecraft:soul_lantern"
 ctl wait 8 >/dev/null
 say "neovitae lp $AX $ALTAR_Y 0 1000"
-ctl wait 80 >/dev/null
+ctl wait 90 >/dev/null
 info "$AX" "$ALTAR_Y" 0
 expect "the reserve" "$RESERVE" 0
 [ "$PROGRESS" -ge 400 ] || fail "the altar built only $PROGRESS progress, expected at least 400"
@@ -981,7 +990,7 @@ hold neovitae:rune_efficiency
 ctl inventory | jq -e '[.hotbar[], .main[] | select(.item == "neovitae:rune_efficiency")] | length >= 1' >/dev/null \
     || fail "the efficiency rune item did not register: $(ctl inventory | jq -c '{hotbar,main}')"
 say "neovitae lp $AX $ALTAR_Y 0 1000"
-ctl wait 80 >/dev/null
+ctl wait 90 >/dev/null
 info "$AX" "$ALTAR_Y" 0
 [ "$PROGRESS" -ge 400 ] || fail "the altar built only $PROGRESS progress, expected at least 400"
 say "neovitae lp $AX $ALTAR_Y 0 0"
@@ -3433,12 +3442,94 @@ ctl look-at-block "$AX33" "$ALTAR_Y" 0 up >/dev/null || true
 ctl wait 10 >/dev/null
 shot au-apprentice
 
+# ---------------------------------------------------------------------------
+# The tenebrae_tool altar recipe (AV)
+# ---------------------------------------------------------------------------
+
+echo "== AV: the Inscription Tool: Tenebrae recipe needs the master tier =="
+# recipe/ara_vitae/tenebrae_tool.json: the c:storage_blocks/coal tag in,
+# neovitae:tenebrae_scribe_tool out (count 1), 2,000 LP at 20 a tick - exactly
+# 100 ticks - drain 10, minTier 3. A fresh master altar, and the tank holds
+# exactly the 2,000 the craft needs. The pin's built-in convention tag
+# c:storage_blocks/coal resolves minecraft:coal_block (horizon-core/src/
+# convention_tags.rs:44), which the craft itself proves.
+AX34=$((X0 + 480))
+ctl command "execute in minecraft:the_end run tp @s $((AX34 - 2)).5 $ALTAR_Y 0.5" >/dev/null
+ctl wait 6 >/dev/null
+ctl command "execute in minecraft:the_end run fill $((AX34 - 14)) 100 -14 $((AX34 + 22)) 100 14 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill $((AX34 - 14)) 101 -14 $((AX34 + 22)) 108 14 minecraft:air" >/dev/null
+ctl wait 6 >/dev/null
+place_altar "$AX34" "$ALTAR_Y" 0
+master_runes "$AX34" "$ALTAR_Y" 0 neovitae:rune_blank
+mage_caps "$AX34" "$ALTAR_Y" 0 neovitae:blood_stained_glass
+master_caps "$AX34" "$ALTAR_Y" 0 neovitae:bloodstone_brick
+ctl wait 120 >/dev/null
+info "$AX34" "$ALTAR_Y" 0
+expect "the master altar's tier" "$TIER" 3
+reset_tanks "$AX34" "$ALTAR_Y" 0 0
+seal_output "$AX34" "$ALTAR_Y" 0
+ctl command "gamemode creative" >/dev/null
+ctl wait 4 >/dev/null
+say "neovitae lp $AX34 $ALTAR_Y 0 2000"
+settle
+info "$AX34" "$ALTAR_Y" 0
+expect "the tank before the tenebrae scribe craft" "$LP" 2000
+expect "the zero-coal-block control's slot" "$SLOT" empty
+say "neovitae insert $AX34 $ALTAR_Y 0 minecraft:coal_block"
+settle
+ctl wait "$TENEBRAE_CRAFT_TICKS" >/dev/null
+info "$AX34" "$ALTAR_Y" 0
+TENEBRAE_TOOL_SLOT=$SLOT
+expect "the tenebrae scribe tool" "$TENEBRAE_TOOL_SLOT" "neovitae:tenebrae_scribe_tool x1"
+expect "the tank after the tenebrae scribe craft" "$LP" 0
+expect "the progress after the tenebrae scribe craft" "$PROGRESS" 0
+echo "  the coal block became Inscription Tool: Tenebrae, 2,000 LP spent in 100 ticks"
+# The carried item registers: hold one and find it in the inventory.
+hold neovitae:tenebrae_scribe_tool
+ctl inventory | jq -e '[.hotbar[], .main[] | select(.item == "neovitae:tenebrae_scribe_tool")] | length >= 1' >/dev/null \
+    || fail "the tenebrae scribe tool item did not register: $(ctl inventory | jq -c '{hotbar,main}')"
+echo "  the Inscription Tool: Tenebrae registers"
+ctl look-at-block "$AX34" "$ALTAR_Y" 0 up >/dev/null || true
+ctl wait 10 >/dev/null
+shot av-tool
+
+# The minTier differential: the same insert on the mage ring matches no
+# recipe (minTier 3), so the coal block stays in the slot and the 2,000 LP is
+# never drawn.
+AX35=$((X0 + 500))
+ctl command "execute in minecraft:the_end run tp @s $((AX35 - 2)).5 $ALTAR_Y 0.5" >/dev/null
+ctl wait 6 >/dev/null
+ctl command "execute in minecraft:the_end run fill $((AX35 - 14)) 100 -14 $((AX35 + 22)) 100 14 minecraft:stone" >/dev/null
+ctl command "execute in minecraft:the_end run fill $((AX35 - 14)) 101 -14 $((AX35 + 22)) 108 14 minecraft:air" >/dev/null
+ctl wait 6 >/dev/null
+place_altar "$AX35" "$ALTAR_Y" 0
+mage_runes "$AX35" "$ALTAR_Y" 0 neovitae:rune_blank
+mage_caps "$AX35" "$ALTAR_Y" 0 neovitae:blood_stained_glass
+ctl wait 120 >/dev/null
+info "$AX35" "$ALTAR_Y" 0
+expect "the mage ring's tier" "$TIER" 2
+reset_tanks "$AX35" "$ALTAR_Y" 0 0
+seal_output "$AX35" "$ALTAR_Y" 0
+say "neovitae lp $AX35 $ALTAR_Y 0 2000"
+settle
+say "neovitae insert $AX35 $ALTAR_Y 0 minecraft:coal_block"
+settle
+ctl wait 40 >/dev/null
+info "$AX35" "$ALTAR_Y" 0
+expect "the mage altar's slot" "$SLOT" "minecraft:coal_block x1"
+expect "the mage altar's progress" "$PROGRESS" 0
+expect "the mage altar's tank" "$LP" 2000
+echo "  at tier 2 the same coal block stays a block: progress $PROGRESS, lp $LP"
+ctl look-at-block "$AX35" "$ALTAR_Y" 0 up >/dev/null || true
+ctl wait 10 >/dev/null
+shot av-mage
+
 if [ "$SELFTEST" = 1 ]; then
     # The hosted workflow accepts a non-zero inverted leg only when the log
     # carries this exact marker: a leg that fails elsewhere is retried, never
     # accepted.
-    echo "(selftest, must fail) asserting the Inscription Tool: Air craft never landed"
-    expect "the inverted air scribe tool slot" "$AIR_TOOL_SLOT" "minecraft:ghast_tear x1"
+    echo "(selftest, must fail) asserting the Inscription Tool: Tenebrae craft never landed"
+    expect "the inverted tenebrae scribe tool slot" "$TENEBRAE_TOOL_SLOT" "minecraft:coal_block x1"
 fi
 
-echo "PASS: an altar placed from its item is tier 0 with 10,000 LP, eight runes make it an apprentice altar whose four upgrade runes give 18,000 LP, a diamond goes into its slot, a creative orb fills its room, a survival orb pays exactly 200 LP for 2 health, the altar crafts the weak orb at 2,000 LP in 200 ticks, an empty hand takes the orb back, an orb out of range pays nothing, LP overflowed into the reserve moves back into the main tank, four speed runes finish the orb inside 130 ticks where the capacity ring is still working, the self-sacrifice runes raise the same orb click from 200 to 280 LP, a dry altar bleeds 2 progress a tick, one efficiency rune halves that drain to 1, a short tier-0 altar leeches only the nearby orbless player for whole 200-LP credits, a bucket fills the altar's input tank which the altar moves through its main tank into the output tank on its own tick period, acceleration runes shorten that period and dislocation runes widen each step, a bucket on a bare block stays in the hand, the charging rune stores LP into the altar's charging tank while it is idle, up to its cap, which a craft spends before the main tank, a comparator beside the altar reads the main tank into one dust's power and a lamp (0 at empty, 8 at half, 15 only at full), a completed craft pulses one dust beside an altar standing on a redstone lamp to power 15 for a tick and 0 after it while the same craft on stone never pulses, and the reinforced rune family registers all eight twins: four reinforced capacity runes make a 26,000 LP tank, four reinforced augmented ones 17,834, four reinforced speed runes finish the 2,000 LP orb inside 100 ticks (the base ring needs 112), and four reinforced self-sacrifice runes credit 360 LP for the same 2-health click, and the mage tier forms from twenty-four runes and four blood-stained-glass capstones (57,999 LP with 24 capacity runes) while the apprentice ring leaves its tier-2 recipe inert, and the master tier forms from fifty-two runes, the t3 capstones and four bloodstone-brick t4 capstones (113,999 LP with 52 capacity runes) with the layout descending 3/3 (one t4 capstone missing reads the mage's 2, one t3 as well the apprentice's 1), and the archmage tier forms from a hundred runes, the t3/t4 capstones and four hellforged-block t5 capstones (210,000 LP with 100 capacity runes) with its layout descending 4/4 (one t5 capstone missing reads the master's 3, one t4 as well the mage's 2), and the transcendent tier forms from a hundred and seventy-two runes, the t3/t4/t5 capstones, thirty-six optional pillar positions and four crystal-cluster t6 capstones (354,000 LP with 172 capacity runes) with its layout descending 5/5 (one t6 capstone missing reads the archmage's 4, one t5 as well the master's 3), and the transcendent orb recipe turns a crystal cluster into a transcendent orb at exactly 200,000 LP (2,000 ticks at 100 a tick, the tank at 0) on the tier-5 altar, where the tier-4 altar leaves the cluster working with no progress, and the bucket_life altar recipe turns an empty bucket into an Essentia Vitae bucket at exactly 1,000 LP (the tank at 0), whose use on the altar returns the 1,000 mB to the input tank, and the archmage orb recipe turns a hellforged block into an archmage orb at exactly 80,000 LP (1,600 ticks at 50 a tick, the tank at 0) on the tier-4 altar, where the master ring leaves the block working with no progress, and the apprentice orb recipe turns a redstone block into an apprentice orb at exactly 5,000 LP (1,000 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the block working with no progress, and the magician orb recipe turns a gold block into a magician orb at exactly 25,000 LP (1,250 ticks at 20 a tick, the tank at 0) on the mage altar, where the apprentice ring leaves the block working with no progress, and the master orb recipe turns a weak blood shard into a master orb at exactly 40,000 LP (1,334 ticks at 30 a tick, the tank at 0) on the master altar, where the mage ring leaves the shard working with no progress, and the blood pearl recipe turns an ender pearl into a blood pearl at exactly 500 LP (100 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the pearl working with no progress, and the alchemy flask recipe turns a glass bottle into an alchemy flask at exactly 4,000 LP (800 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the bottle working with no progress, and the spikes recipe turns an iron bars into spikes at exactly 500 LP (100 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the bars working with no progress, and the spikes block and item register (placed and read back, held and read back), and the spikes block sticks and hurts what stands in it (a cow's first contact drops it from 10 to exactly 8 health) while the same cow on stone keeps its 10, skips dropped items (and the count reads 0 once one is destroyed), and retracts when the block behind it is removed while a backed one stays, and the spike trap extends spikes when powered and retracts them when not, and a chicken killed on its spikes credits the altar within 16 blocks 9 EV a hit (18 for its two hits) while the same death credits nothing with the trap inactive or absent, and four sacrifice runes raise that chicken kill from 18 to 24 LP (12 a hit) while the bare ring stays 18, and the spike_trap item is held and its loot table gives one, and the orb runes raise the orb capacity modifier (0.2 a rune, 0.4 reinforced, four plain runes 0.8) without touching the altar's LP tank, and a full altar fills a carried Novicius orb to its 4,000 mB capacity (an emptied orb reads 0, one survival click pays 200) while a stick is refused by the orb readout, and a bound orb in the altar's slot drains its 4,000 mB into the altar's tank while an unbound orb in the same slot keeps both, and the altar crafts again after the orb left, and the Blood Lantern recipe turns a soul lantern into the carried Blood Lantern at 1,500 LP (300 ticks at 5 a tick, the tank at 0) while the same insert on a dry altar keeps the soul lantern and bleeds its progress at 2 a tick, and the carried Blood Lantern block places and reads back and its item registers, and a Blood Lantern wards a cow's summon 2 and exactly 16 Manhattan blocks away while the same summon with no lantern, 32 blocks away, a zombie at 2 blocks, or after the lantern broke spawns, and a Demon Lantern wards a cow's summon 2 blocks away only while unpowered: a redstone block beside it lets the same cow spawn, while a Blood Lantern beside that same redstone block still wards it, and the Sands of Vitae recipe turns one soul sand into one Sands of Vitae at exactly 250 LP (50 ticks at 5 a tick, the tank at 0) on a fresh tier-0 altar, while the same insert on a dry altar keeps the soul sand and bleeds its progress at 1 a tick, and the carried Sands of Vitae block places and reads back and its item registers, and the Blood, Sweat and Tears recipe turns one cat music disc into the carried disc at exactly 2,000 LP (400 ticks at 5 a tick, the tank at 0) on the tier-5 altar, while the same insert on a tier-0 altar keeps the disc and its 500 LP (minTier 5), and the crafted disc plays in a jukebox (has_record true, the comparator beside it reading the carried song's comparator output 1), and the water_tool altar recipe turns one lapis block into the carried Inscription Tool: Water at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the lapis block and its 1,000 LP (minTier 2), and the earth_tool altar recipe turns one obsidian into the carried Inscription Tool: Earth at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the obsidian and its 1,000 LP (minTier 2), and the fire_tool altar recipe turns one magma cream into the carried Inscription Tool: Fire at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the magma cream and its 1,000 LP (minTier 2), and the air_tool altar recipe turns one ghast tear into the carried Inscription Tool: Air at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the ghast tear and its 1,000 LP (minTier 2)"
+echo "PASS: an altar placed from its item is tier 0 with 10,000 LP, eight runes make it an apprentice altar whose four upgrade runes give 18,000 LP, a diamond goes into its slot, a creative orb fills its room, a survival orb pays exactly 200 LP for 2 health, the altar crafts the weak orb at 2,000 LP in 200 ticks, an empty hand takes the orb back, an orb out of range pays nothing, LP overflowed into the reserve moves back into the main tank, four speed runes finish the orb inside 130 ticks where the capacity ring is still working, the self-sacrifice runes raise the same orb click from 200 to 280 LP, a dry altar bleeds 2 progress a tick, one efficiency rune halves that drain to 1, a short tier-0 altar leeches only the nearby orbless player for whole 200-LP credits, a bucket fills the altar's input tank which the altar moves through its main tank into the output tank on its own tick period, acceleration runes shorten that period and dislocation runes widen each step, a bucket on a bare block stays in the hand, the charging rune stores LP into the altar's charging tank while it is idle, up to its cap, which a craft spends before the main tank, a comparator beside the altar reads the main tank into one dust's power and a lamp (0 at empty, 8 at half, 15 only at full), a completed craft pulses one dust beside an altar standing on a redstone lamp to power 15 for a tick and 0 after it while the same craft on stone never pulses, and the reinforced rune family registers all eight twins: four reinforced capacity runes make a 26,000 LP tank, four reinforced augmented ones 17,834, four reinforced speed runes finish the 2,000 LP orb inside 100 ticks (the base ring needs 112), and four reinforced self-sacrifice runes credit 360 LP for the same 2-health click, and the mage tier forms from twenty-four runes and four blood-stained-glass capstones (57,999 LP with 24 capacity runes) while the apprentice ring leaves its tier-2 recipe inert, and the master tier forms from fifty-two runes, the t3 capstones and four bloodstone-brick t4 capstones (113,999 LP with 52 capacity runes) with the layout descending 3/3 (one t4 capstone missing reads the mage's 2, one t3 as well the apprentice's 1), and the archmage tier forms from a hundred runes, the t3/t4 capstones and four hellforged-block t5 capstones (210,000 LP with 100 capacity runes) with its layout descending 4/4 (one t5 capstone missing reads the master's 3, one t4 as well the mage's 2), and the transcendent tier forms from a hundred and seventy-two runes, the t3/t4/t5 capstones, thirty-six optional pillar positions and four crystal-cluster t6 capstones (354,000 LP with 172 capacity runes) with its layout descending 5/5 (one t6 capstone missing reads the archmage's 4, one t5 as well the master's 3), and the transcendent orb recipe turns a crystal cluster into a transcendent orb at exactly 200,000 LP (2,000 ticks at 100 a tick, the tank at 0) on the tier-5 altar, where the tier-4 altar leaves the cluster working with no progress, and the bucket_life altar recipe turns an empty bucket into an Essentia Vitae bucket at exactly 1,000 LP (the tank at 0), whose use on the altar returns the 1,000 mB to the input tank, and the archmage orb recipe turns a hellforged block into an archmage orb at exactly 80,000 LP (1,600 ticks at 50 a tick, the tank at 0) on the tier-4 altar, where the master ring leaves the block working with no progress, and the apprentice orb recipe turns a redstone block into an apprentice orb at exactly 5,000 LP (1,000 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the block working with no progress, and the magician orb recipe turns a gold block into a magician orb at exactly 25,000 LP (1,250 ticks at 20 a tick, the tank at 0) on the mage altar, where the apprentice ring leaves the block working with no progress, and the master orb recipe turns a weak blood shard into a master orb at exactly 40,000 LP (1,334 ticks at 30 a tick, the tank at 0) on the master altar, where the mage ring leaves the shard working with no progress, and the blood pearl recipe turns an ender pearl into a blood pearl at exactly 500 LP (100 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the pearl working with no progress, and the alchemy flask recipe turns a glass bottle into an alchemy flask at exactly 4,000 LP (800 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the bottle working with no progress, and the spikes recipe turns an iron bars into spikes at exactly 500 LP (100 ticks at 5 a tick, the tank at 0) on the apprentice ring, where the weak altar leaves the bars working with no progress, and the spikes block and item register (placed and read back, held and read back), and the spikes block sticks and hurts what stands in it (a cow's first contact drops it from 10 to exactly 8 health) while the same cow on stone keeps its 10, skips dropped items (and the count reads 0 once one is destroyed), and retracts when the block behind it is removed while a backed one stays, and the spike trap extends spikes when powered and retracts them when not, and a chicken killed on its spikes credits the altar within 16 blocks 9 EV a hit (18 for its two hits) while the same death credits nothing with the trap inactive or absent, and four sacrifice runes raise that chicken kill from 18 to 24 LP (12 a hit) while the bare ring stays 18, and the spike_trap item is held and its loot table gives one, and the orb runes raise the orb capacity modifier (0.2 a rune, 0.4 reinforced, four plain runes 0.8) without touching the altar's LP tank, and a full altar fills a carried Novicius orb to its 4,000 mB capacity (an emptied orb reads 0, one survival click pays 200) while a stick is refused by the orb readout, and a bound orb in the altar's slot drains its 4,000 mB into the altar's tank while an unbound orb in the same slot keeps both, and the altar crafts again after the orb left, and the Blood Lantern recipe turns a soul lantern into the carried Blood Lantern at 1,500 LP (300 ticks at 5 a tick, the tank at 0) while the same insert on a dry altar keeps the soul lantern and bleeds its progress at 2 a tick, and the carried Blood Lantern block places and reads back and its item registers, and a Blood Lantern wards a cow's summon 2 and exactly 16 Manhattan blocks away while the same summon with no lantern, 32 blocks away, a zombie at 2 blocks, or after the lantern broke spawns, and a Demon Lantern wards a cow's summon 2 blocks away only while unpowered: a redstone block beside it lets the same cow spawn, while a Blood Lantern beside that same redstone block still wards it, and the Sands of Vitae recipe turns one soul sand into one Sands of Vitae at exactly 250 LP (50 ticks at 5 a tick, the tank at 0) on a fresh tier-0 altar, while the same insert on a dry altar keeps the soul sand and bleeds its progress at 1 a tick, and the carried Sands of Vitae block places and reads back and its item registers, and the Blood, Sweat and Tears recipe turns one cat music disc into the carried disc at exactly 2,000 LP (400 ticks at 5 a tick, the tank at 0) on the tier-5 altar, while the same insert on a tier-0 altar keeps the disc and its 500 LP (minTier 5), and the crafted disc plays in a jukebox (has_record true, the comparator beside it reading the carried song's comparator output 1), and the water_tool altar recipe turns one lapis block into the carried Inscription Tool: Water at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the lapis block and its 1,000 LP (minTier 2), and the earth_tool altar recipe turns one obsidian into the carried Inscription Tool: Earth at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the obsidian and its 1,000 LP (minTier 2), and the fire_tool altar recipe turns one magma cream into the carried Inscription Tool: Fire at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the magma cream and its 1,000 LP (minTier 2), and the air_tool altar recipe turns one ghast tear into the carried Inscription Tool: Air at exactly 1,000 LP (200 ticks at 5 a tick, the tank at 0) on the mage altar, while the same insert on the apprentice ring keeps the ghast tear and its 1,000 LP (minTier 2), and the tenebrae_tool altar recipe turns one coal block (the pin's built-in c:storage_blocks/coal tag) into the carried Inscription Tool: Tenebrae at exactly 2,000 LP (100 ticks at 20 a tick, the tank at 0) on the master altar, while the same insert on the mage ring keeps the coal block and its 2,000 LP (minTier 3)"

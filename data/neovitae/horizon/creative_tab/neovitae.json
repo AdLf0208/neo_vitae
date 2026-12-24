@@ -47,7 +47,8 @@
     "neovitae:water_scribe_tool",
     "neovitae:earth_scribe_tool",
     "neovitae:fire_scribe_tool",
-    "neovitae:air_scribe_tool"
+    "neovitae:air_scribe_tool",
+    "neovitae:tenebrae_scribe_tool"
   ],
   "title": "itemGroup.neovitae"
 }

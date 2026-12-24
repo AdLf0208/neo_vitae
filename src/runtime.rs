@@ -61,6 +61,8 @@ pub const EARTH_SCRIBE_TOOL: &str = "neovitae:earth_scribe_tool";
 pub const FIRE_SCRIBE_TOOL: &str = "neovitae:fire_scribe_tool";
 /// The Inscription Tool: Air: the mage altar's ghast-tear recipe output.
 pub const AIR_SCRIBE_TOOL: &str = "neovitae:air_scribe_tool";
+/// The Inscription Tool: Tenebrae: the master altar's coal-block recipe output.
+pub const TENEBRAE_SCRIBE_TOOL: &str = "neovitae:tenebrae_scribe_tool";
 /// The blank rune (the Capacity family's crafting base).
 #[allow(
     dead_code,
@@ -1503,7 +1505,7 @@ pub struct Recipe {
 }
 
 /// The altar recipes this slice carries, with their jar numbers.
-pub const RECIPES: [Recipe; 18] = [
+pub const RECIPES: [Recipe; 19] = [
     Recipe {
         id: "weak_blood_orb",
         input: Ingredient::Tag("c:gems/diamond"),
@@ -1696,6 +1698,17 @@ pub const RECIPES: [Recipe; 18] = [
         craft_speed: 5,
         drain_speed: 5,
         min_tier: 2,
+    },
+    // `tenebrae_tool.json`: one c:storage_blocks/coal block becomes the
+    // Inscription Tool: Tenebrae, 2,000 LP at 20 a tick, drain 10, tier 3.
+    Recipe {
+        id: "tenebrae_tool",
+        input: Ingredient::Tag("c:storage_blocks/coal"),
+        output: TENEBRAE_SCRIBE_TOOL,
+        lp: 2_000,
+        craft_speed: 20,
+        drain_speed: 10,
+        min_tier: 3,
     },
 ];
 
@@ -4026,6 +4039,54 @@ mod tests {
         assert_eq!((dry.lp, dry.progress), (0, 45));
         assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
         assert_eq!(dry.progress, 40, "drain 5 a tick");
+    }
+
+    #[test]
+    fn the_tenebrae_scribe_tool_recipe_needs_the_master_tier() {
+        // recipe/ara_vitae/tenebrae_tool.json: the c:storage_blocks/coal tag in,
+        // neovitae:tenebrae_scribe_tool out (count 1), 2,000 LP at 20 a tick -
+        // exactly 100 ticks - drain 10, minTier 3.
+        let coal_tag = |tag: &str, item: &str| {
+            tag == "c:storage_blocks/coal" && item == "minecraft:coal_block"
+        };
+        let recipe = recipe_for("minecraft:coal_block", 3, coal_tag)
+            .expect("the Inscription Tool: Tenebrae recipe is carried");
+        assert_eq!(recipe.id, "tenebrae_tool");
+        assert_eq!(recipe.input, Ingredient::Tag("c:storage_blocks/coal"));
+        assert_eq!(recipe.output, TENEBRAE_SCRIBE_TOOL);
+        assert_eq!(recipe.lp, 2_000);
+        assert_eq!(recipe.craft_speed, 20);
+        assert_eq!(recipe.drain_speed, 10);
+        assert_eq!(recipe.min_tier, 3);
+        // The minTier differential: the same coal block matches nothing at
+        // the mage tier, and an untagged item matches nothing on the master.
+        assert!(recipe_for("minecraft:coal_block", 2, coal_tag).is_none());
+        assert!(recipe_for("minecraft:stone", 3, coal_tag).is_none());
+        let mut altar = Altar::new();
+        altar.set_structure(3, RuneStats::NONE);
+        altar.add_lp(2_000);
+        let mut ticks = 0;
+        loop {
+            ticks += 1;
+            match altar.craft_tick(Some(recipe), 1) {
+                Craft::Done => break,
+                Craft::Working => assert!(ticks < 1_000),
+                Craft::Idle => panic!("the recipe went idle"),
+            }
+        }
+        assert_eq!(ticks, 100, "2,000 LP at 20 a tick");
+        assert_eq!((altar.lp, altar.progress), (0, 0));
+        // The dry differential: with no LP the same recipe bleeds 10 a tick.
+        let mut dry = Altar::new();
+        dry.set_structure(3, RuneStats::NONE);
+        dry.add_lp(45);
+        // At 20 LP a tick, 45 LP builds 45 progress in three ticks (20+20+5).
+        for _ in 0..3 {
+            assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
+        }
+        assert_eq!((dry.lp, dry.progress), (0, 45));
+        assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
+        assert_eq!(dry.progress, 35, "drain 10 a tick");
     }
 
     #[test]
