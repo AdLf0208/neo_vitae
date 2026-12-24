@@ -1,0 +1,22 @@
+{
+  "template": "minecraft:stone",
+  "state_properties": {
+    "facing": {
+      "type": "enum",
+      "values": ["down", "up", "north", "south", "west", "east"]
+    },
+    "active": {
+      "type": "boolean"
+    }
+  },
+  "properties": {
+    "hardness": 2.0,
+    "explosion_resistance": 5.0,
+    "requires_tool": true,
+    "sounds": "minecraft:stone"
+  },
+  "default_state": {
+    "facing": "up",
+    "active": "false"
+  }
+}

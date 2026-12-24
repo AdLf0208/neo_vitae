@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "condition": {"type": "minecraft:survives_explosion"},
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "neovitae:sands_of_vitae"
+        }
+      ],
+      "rolls": 1
+    }
+  ],
+  "random_sequence": "neovitae:blocks/sands_of_vitae"
+}

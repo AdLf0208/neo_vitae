@@ -98,3 +98,31 @@ This is Blood Magic's successor, not a small altar mod. Registry/data families:
   carried; `mage`+ need pillars and capstones from blocks outside the slice.
 - **Data-driven structures.** The layouts are Rust constants transcribed from the
   two jar JSON files (recorded above) rather than a new datapack registry.
+
+## The orbs' tanks (re-derived at 0.2.29 from the jar and upstream `6f3e32c`)
+
+| Fact | Value | Source |
+|---|---|---|
+| Orb stats | `blood_orb_stats.json`: weak 4,000 mB fluid / 5,000 anima / fillRate 2 / tier 0; apprentice 6,000 / 25,000 / 5 / 1; magician 8,000 / 150,000 / 15 / 2; master 10,000 / 1,000,000 / 25 / 3; archmage 12,000 / 5,000,000 / 50 / 4; transcendent 14,000 / 10,000,000 / 160 / 5 | the jar's data map |
+| The orb's tank | the `neovitae:orb_fluid` component, a `SimpleFluidContent` `{id, amount}` of Essentia Vitae | `NVDataComponents.ORB_FLUID`, `OrbFluidHandler` |
+| Tank capacity | the orb's `fluidCapacity`; no rune modifies it | `OrbFluidHandler.getOrbFluidCapacity`, `OrbFluidCapability.getCapacity` |
+| Orb Rune | `orb_capacity_mod` 0.2 (reinforced 0.4), additive | `altar_rune_stats.json`, `AltarRuneModifiers.addOrbCapacityMod` |
+| What the rune sizes | the **Anima network** capacity, `(int)(animaCapacity × (1 + mod))` - not the fluid tank | `AraVitaeTile.java:606,:611,:863`, `OrbFillingLinkBlockEntity.java:113` |
+| The orb click | `toAltar = altarRoom > 0`; a full altar sends `evAdded` into the orb's tank | `BloodOrbItem.use` |
+| The altar's slot | `canFill` needs a **non-empty binding** and an orb: orb fluid drains into the altar (room ≥ 1,000) or into the network sized by the runes | `AraVitaeTile.checkAction`, `tickOrbFilling` |
+| The kill siphon | a player kill with an orb in the offhand fills it `maxHealth × 10` (× the sacrifice attribute) | `BloodSiphonHandler.onEntityKilled` |
+
+## The charging tank (re-derived at 0.2.9 from the jar and upstream `42bb66b`)
+
+| Fact | Value | Source |
+|---|---|---|
+| Charge amount a rune | `charge_amount_mod` 10 (reinforced 20), additive | `data_maps/block/altar_rune_stats.json` |
+| Charge rate | `total x (1 + consumption / 2)` | `AraVitaeTile.calculateStats` |
+| Charging tank | `1,000 x max(0.5 x capacityMod, 1) x charging runes` mB | `getChargingCapacity`, `AltarConstants.CHARGE_CAPACITY_MIN_FACTOR` 0.5 |
+| When it charges | only while `!isActive` (no matched recipe / no orb fill), on the transfer period | `AraVitaeTile.tickFluidTransfer` |
+| What it charges from | the main tank, `min(main, chargeAmount)` then `min(charge, capacity - tank)` | same |
+| What a craft does | drains the charging tank first (`min(total - progress, charging)`), then the main tank; no drain-back on a tick the charge paid | `AraVitaeTile.tickRecipeCrafting` |
+| Leech trigger | `main + charging < totalRequired - progress` | same |
+| Saved keys | `stats.chargeamount`, `stats.chargecap`, `tanks.charging` | `saveAdditional`/`loadAdditional` |
+
+The 1.1.51 jar carries the same feature and the same data-map values.

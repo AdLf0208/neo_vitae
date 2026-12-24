@@ -1,16 +1,16 @@
 [package]
 # Port of Neo Vitae 1.1.51 (breakinblocks/NeoVitae, MIT, commit
 # 0abaa11f31add824a5d2be5018fbbe6a69b0a1bf). Minecraft Java 1.21.1 NeoForge; the
-# port targets Horizon 26.3 at the pin in horizon-mod.toml. Clean-room Rust rewrite
+# port targets Horizon 26.4.1 at the pin in horizon-mod.toml. Clean-room Rust rewrite
 # from the mod's behaviour (notes.md, FINDINGS.md); local-only until the maintainer
 # approves publishing, publishable under MIT with this source.
 #
 # Cargo's name and version are not the mod's identity: horizon-mod.toml is.
 name = "neovitae"
-version = "0.2.2"
+version = "0.2.39"
 edition = "2024"
 license = "MIT"
-description = "Neo Vitae for Horizon: the Ara Vitae altar, capacity runes and the weak orb"
+description = "Neo Vitae for Horizon: the Ara Vitae altar, its rune family, the fluid I/O and the weak orb"
 publish = false
 
 [dependencies]

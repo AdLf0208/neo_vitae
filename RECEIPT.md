@@ -1,15 +1,15 @@
-# Package receipt — neovitae 0.2.2
+# Package receipt — neovitae 0.2.39
 
 | field | value |
 |---|---|
-| version | `0.2.2` |
+| version | `0.2.39` |
 | file | `neovitae.hmod` |
-| bytes | 57,571 |
-| sha256 | `e0453f447ebc0db5e3111b7f237b03038ebfde43d26784875c01f1b042a26d57` |
+| bytes | 270,844 |
+| sha256 | `91f3820c6ada756d8aae780b27ec63d8af01f5ba9f114a8432973e251d5f5587` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
-| horizon | `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` |
-| horizon-mixins | `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` |
+| horizon | `ee172b7b26ebc080a62d0914363e5e3c4de68c84` |
+| horizon-mixins | `4b21053b491513f3991272cca1898e39889de06c` |
 
 ## Verification of these exact bytes
 
