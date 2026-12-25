@@ -63,6 +63,8 @@ pub const FIRE_SCRIBE_TOOL: &str = "neovitae:fire_scribe_tool";
 pub const AIR_SCRIBE_TOOL: &str = "neovitae:air_scribe_tool";
 /// The Inscription Tool: Tenebrae: the master altar's coal-block recipe output.
 pub const TENEBRAE_SCRIBE_TOOL: &str = "neovitae:tenebrae_scribe_tool";
+/// The Teleposer Focus: the mage altar's ender-eye recipe output.
+pub const TELEPOSER_FOCUS: &str = "neovitae:teleposer_focus";
 /// The blank rune (the Capacity family's crafting base).
 #[allow(
     dead_code,
@@ -1505,7 +1507,7 @@ pub struct Recipe {
 }
 
 /// The altar recipes this slice carries, with their jar numbers.
-pub const RECIPES: [Recipe; 19] = [
+pub const RECIPES: [Recipe; 20] = [
     Recipe {
         id: "weak_blood_orb",
         input: Ingredient::Tag("c:gems/diamond"),
@@ -1709,6 +1711,17 @@ pub const RECIPES: [Recipe; 19] = [
         craft_speed: 20,
         drain_speed: 10,
         min_tier: 3,
+    },
+    // `teleposer_focus.json`: one ender eye becomes the Teleposer Focus,
+    // 2,000 LP at 10 a tick, drain 10, tier 2.
+    Recipe {
+        id: "teleposer_focus",
+        input: Ingredient::Item("minecraft:ender_eye"),
+        output: TELEPOSER_FOCUS,
+        lp: 2_000,
+        craft_speed: 10,
+        drain_speed: 10,
+        min_tier: 2,
     },
 ];
 
@@ -4087,6 +4100,51 @@ mod tests {
         assert_eq!((dry.lp, dry.progress), (0, 45));
         assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
         assert_eq!(dry.progress, 35, "drain 10 a tick");
+    }
+
+    #[test]
+    fn the_teleposer_focus_recipe_needs_the_mage_tier() {
+        // recipe/ara_vitae/teleposer_focus.json: one ender eye in,
+        // neovitae:teleposer_focus out (count 1), 2,000 LP at 10 a tick -
+        // exactly 200 ticks - drain 10, minTier 2.
+        let no_tags = |_: &str, _: &str| false;
+        let recipe = recipe_for("minecraft:ender_eye", 2, no_tags)
+            .expect("the Teleposer Focus recipe is carried");
+        assert_eq!(recipe.id, "teleposer_focus");
+        assert_eq!(recipe.input, Ingredient::Item("minecraft:ender_eye"));
+        assert_eq!(recipe.output, TELEPOSER_FOCUS);
+        assert_eq!(recipe.lp, 2_000);
+        assert_eq!(recipe.craft_speed, 10);
+        assert_eq!(recipe.drain_speed, 10);
+        assert_eq!(recipe.min_tier, 2);
+        // The minTier differential: the same ender eye matches nothing at
+        // the apprentice tier, and the vanilla item is not a wildcard.
+        assert!(recipe_for("minecraft:ender_eye", 1, no_tags).is_none());
+        assert!(recipe_for("minecraft:stone", 2, no_tags).is_none());
+        let mut altar = Altar::new();
+        altar.set_structure(2, RuneStats::NONE);
+        altar.add_lp(2_000);
+        let mut ticks = 0;
+        loop {
+            ticks += 1;
+            match altar.craft_tick(Some(recipe), 1) {
+                Craft::Done => break,
+                Craft::Working => assert!(ticks < 1_000),
+                Craft::Idle => panic!("the recipe went idle"),
+            }
+        }
+        assert_eq!(ticks, 200, "2,000 LP at 10 a tick");
+        assert_eq!((altar.lp, altar.progress), (0, 0));
+        // The dry differential: with no LP the same recipe bleeds 10 a tick.
+        let mut dry = Altar::new();
+        dry.set_structure(2, RuneStats::NONE);
+        dry.add_lp(25);
+        for _ in 0..3 {
+            assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
+        }
+        assert_eq!((dry.lp, dry.progress), (0, 25));
+        assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
+        assert_eq!(dry.progress, 15, "drain 10 a tick");
     }
 
     #[test]

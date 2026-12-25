@@ -1,6 +1,6 @@
 id = "neovitae"
 name = "Neo Vitae"
-version = "0.2.40"
+version = "0.2.41"
 description = """A port of Neo Vitae for Horizon: the Ara Vitae blood altar, a growing family of altar runes
 (capacity, speed, self-sacrifice, sacrifice, efficiency, acceleration, dislocation, charging, orb and their
 reinforced rune_2_ twins) and the Orbs of Vitae (Novicius, Discipulus, Veneficus, Magus, Dominus and Divinus). The altar is a block entity with a

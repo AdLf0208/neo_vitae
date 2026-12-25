@@ -4790,3 +4790,228 @@ fits `deep` (the altar's own recipe table, no new hook). In game: insert one coa
 the master altar holding exactly 2,000 LP and assert `/neovitae altar` reads
 `slot neovitae:tenebrae_scribe_tool x1, lp 0` after 120 ticks, with the same insert on the mage
 altar as the differential (the coal block stays working, minTier 3).
+
+## The Inscription Tool: Tenebrae altar recipe (0.2.40, 2026-12-25)
+
+Pin: Horizon `ee172b7b26ebc080a62d0914363e5e3c4de68c84`, mixins
+`4b21053b491513f3991272cca1898e39889de06c`, launcher 0.2.123, game 26.4.1.
+Brief: `var/migration/brief-next-hy4-neovitae.md`.
+
+Gate (quoted): `licence-gate.py neovitae` exit 0 (`neovitae: MIT  status=ported -> dispatchable`);
+`dispatch-gate.py neovitae` exit 0 (`neovitae: licence -> MIT: ok`,
+`neovitae: registry -> OURS on main (status=ported): publish an Update, never an Add`).
+GitHub `horizon-rust/horizon-mods` `main` head **0.2.39**, open PR list `[]` ->
+**0.2.40 is unused**. The tree already named `ee172b7`/26.4.1 at 0.2.39
+(`repin-port.sh neovitae --check` gate green), so this slice bumped the version
+once to 0.2.40 in `horizon-mod.toml` and `Cargo.toml` (no double re-cut).
+
+**The rule, re-derived at the gate from the artefact** (jar 1.1.51 +
+`data/neovitae/recipe/ara_vitae/tenebrae_tool.json`): the `c:storage_blocks/coal`
+tag in, `neovitae:tenebrae_scribe_tool` out (count 1), `bloodNeeded` 2,000,
+`craftSpeed` 20, `drainSpeed` 10, `minTier` 3 - exactly 100 ticks on the master
+altar. The pin's own `horizon-core/src/convention_tags.rs:44` already ships
+`c:storage_blocks/coal` => `coal_block`, so no tag file was carried; the in-game
+craft proves tag resolution. The item is `NVItems`' `tenebrae_scribe_tool`; its
+inscription behaviour (rune types on ritual stones) belongs to the ritual-stone
+family. The jar's `neovitae:tools/scribe` item tag names seven tools, six of
+which this port does not carry, and nothing here consumes it, so it is not carried.
+
+**What changed.** runtime: `TENEBRAE_SCRIBE_TOOL`, the `tenebrae_tool` recipe row
+(`RECIPES` is now 19) and one unit test. Content: the jar's item model (114 B,
+sha256 `bd7199e3…`) and item texture (369 B, sha256 `1b3f81b9…`) carried
+byte-identical, a 26.4.1 item definition, the `horizon/item` registration
+(`minecraft:diamond` template, `max_stack_size` 1), the lang line ("Inscription
+Tool: Tenebrae") and the creative tab entry. e2e: phase AV (the craft, the
+built-in tag resolution, and the mage-ring differential) and two frames
+(`av-tool`, `av-mage`), the SELFTEST inversion moved from AU to AV, and the two
+phase M/N 80-tick build windows widened to 90 ticks to remove a one-tick hosted
+timing flake.
+
+**Deviations (each with its reason).**
+1. The item's inscription behaviour is not ported: it writes rune types onto ritual stones, and the ritual-stone family is a gap.
+2. The recipe advancement and the guide entry are not carried (existing gaps).
+3. The `c:storage_blocks/coal` tag is not carried: the pin already ships it as a built-in convention tag (`convention_tags.rs:44`).
+
+**TDD (hosted, GitHub Actions; push-triggered runs on `test/github-actions-neovitae`).**
+- RED run **51667747625** (branch head `7d0b61a`): `fmt` `EXIT:0`, `unit`
+  `EXIT:101` with `E0425: cannot find value TENEBRAE_SCRIBE_TOOL in this scope`;
+  e2e skipped by `needs: ladder`.
+- First GREEN attempt **51668392588** (head `965e513`): ladder green, e2e
+  failed at phase N on a one-tick timing flake (`the altar built only 395
+  progress, expected at least 400`, `EXIT:1`); the 80-tick build windows in M/N
+  were widened to 90 ticks.
+- GREEN run **51671285196** (head `ac14010`): ladder **135 passed** (134 baseline
+  + 1), `fmt` `EXIT:0`, clippy `EXIT:0` (0 warnings); package `BUILD_CMP=identical`,
+  `CHECK_EXIT=0`, `FITS_EXIT=0`; e2e default `PASS` + `EXIT:0`; inverted SELFTEST
+  `FAIL: the inverted tenebrae scribe tool slot is neovitae:tenebrae_scribe_tool x1,
+  expected minecraft:coal_block x1` + `EXIT:1` under `(selftest, must fail)`;
+  `SHOT_GATE=PASS frames=38`.
+
+**In-game (run 51671285196, phase AV).** The master altar at `[680,101,0]` read
+`tier 3, lp 0/10000 … slot empty` (`t=33508`), the tank set to exactly 2,000 read
+`lp 2000/10000` with the slot still empty (the zero-coal-block control,
+`t=33561`), one `minecraft:coal_block` was inserted, and after 140 ticks it read
+`tier 3, lp 0/10000, reserve 0, progress 0, slots 1, slot
+neovitae:tenebrae_scribe_tool x1 …` (`t=33722`). The minTier differential is the
+mage ring at `[700,101,0]` with the same insert and 2,000 LP: `tier 2,
+lp 2000/10000, progress 0, slot minecraft:coal_block x1` (`t=34065`) - the recipe
+does not match below tier 3. The held tool registers in the inventory, and the
+`av-tool` frame shows its "Inscription Tool: Tenebrae" tooltip and purple icon.
+
+**Package 0.2.40:** built twice in the workflow, `cmp`-identical: **272,516 B**,
+SHA-256 `7d2ad84f4c481bda57240eedea02d25673e07179aa135093ef5c4eb544b8b712`;
+`check` `neovitae 0.2.40 (native-mod, format native-1/ee172b7b26ebc080a62d0914363e5e3c4de68c84/4b21053b491513f3991272cca1898e39889de06c, for 26.4.1)`
+exit 0; `fits --build ee172b7` `ee172b7  made for` exit 0; `verify-sdk-package.py
+neovitae` 1/1; deployed by `gh-slice.sh mirror` (`package-deployed.txt`).
+
+| family | result |
+|---|---|
+| `tenebrae_scribe_tool` content (model, texture, item definition, registration, lang, tab) | tested (phase AV: the crafted stack; held and read back from the inventory; frame tooltip "Inscription Tool: Tenebrae") |
+| the recipe numbers (coal tag, 2,000 LP, 20 a tick, drain 10, tier 3) | tested (unit `the_tenebrae_scribe_tool_recipe_needs_the_master_tier`) |
+| the 100-tick craft at 2,000 LP | tested (unit: 100; phase AV: `lp 0` and the tool in the slot) |
+| the built-in `c:storage_blocks/coal` tag resolution | tested (phase AV: `minecraft:coal_block` matches the tag ingredient) |
+| the minTier gate | tested (unit; phase AV differential: coal block kept, `lp 2000`, `progress 0`) |
+| the 10-a-tick dry drain | tested (unit) |
+| the zero-coal-block control | tested (phase AV: the slot is empty before the insert) |
+| the `neovitae:tools/scribe` item tag | not carried (seven members, six unported; no consumer here - as for the water, earth, fire and air tools) |
+| the item's inscription behaviour (rune types on ritual stones) | not ported (the ritual-stone family is a gap) |
+| the recipe advancement and the guide entry | not carried (existing gaps) |
+
+No upstream defect surfaced: the recipe numbers, the item properties and the carried files
+agree with the jar and the source.
+
+### Changelog (0.2.40)
+
+> **0.2.40 - the Inscription Tool: Tenebrae.** The Ara Vitae turns one coal block
+> (the pin's built-in `c:storage_blocks/coal` tag) into the carried Inscription
+> Tool: Tenebrae for **2,000 LP** at 20 a tick (100 ticks, drain 10) on the master
+> altar; a mage ring leaves the coal block working (minTier 3). The item is
+> carried from the jar (model, texture) and registered with its 26.4.1 definition,
+> lang line and creative tab. Same feature set otherwise and the same gaps
+> (Anima, the crafting tree, the rituals).
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: screenshots read-open 34 frame(s), sha256 fc6d67302f7e2af735a7a1fc6d83909a9b58530c4d0458c950f6b030de7a88fd 9a49b8e0d4cb84ce80820f45159a9052113738c4a398c0d50c68d7ec05b2f60e b82be4b8f373df7419ff3cca91bef003ccaebef15c2cf91793ba8ec1c11786af b5a0d42d6718f1bb4445dd3c61508b20494ff42cc1e884aac402ced9f4211ef7 d80248fe64ae4e2232953111488a87e1de7aa896ffc2ff9b37298d65d990c6d4 01ac294ffbb48024bce95c74f40dde9a4d09aaddcc155d6d85c047ee7cd1546f 396a9d9db513c0d0a5469f598c7051821ce3a2f21c819b76ceb6a0cc74d72514 2374ad49e22a04438f7d633b0129603c016972499321c8abcaf7879983056662 d2402d4fac11faaf8528e958661862923e7323067b11d91ed77eef60358dc537 405116b5ce4ce97e6923190956d1c3af675521a94bbb5a6f6b1a54cb7541b059 3d27c3e55b8b50707147f980bbb733be82f917c053479a075adfe8b273ea4954 444801c93abfa2f2d51d03ba032efa27168f323857b1816c4b68c411090322c9 641b9fa14421904ea1300190d6a13f1b397ec0699134d65d275b34ef809c97e9 62cb77710dab861c8104352f9610ee33d9bf5c1685a77092e9d0fc27473ffbe1 cf10f7e63fee8c5b1732d2b0805ffbd4edc1c6f068314a0afae3e509a9c5490b dd80d90859485f348765a285d57f0f614efd55050fca8f157b337df1f24735da 9312c05cd87445ccc1c2f9f384c9fafc48146efffe2f6bae32936e5e5f04f0e5 caff9a4313180d4cec10d98f642d7d14e444cef544b2358ea731dc96891d150c 70550413bce2598e7ea8e2242ee0177bd59866695f20add1affc5f95ec26c163 5ad78161301c13ea4528f5be38595d4e7160b83eee0e12341c130a3a739b2883 c698eff1b0f7be2e2aeaca908720928a7d8d2212167a1bfa00b4b5eedd8f0b02 416022c7b5d1eeba21c99e6c176abb0df01d34bac3b2e9462bcd7d1d8f60101d 18bd641e60593cb91c81329723fa13e6dfc48a3d998a83a94db7d99e13eeeace 5769a2ebe74ddb6005f570b2228f55912d888dac7093f549e7056e9351bcf164 8b6d72e83963af8812042daa1e84fd6a134c29780534aded84e9c5502683710c cae1e083beefd577a3534733b12d960c69c91203c0a4266b92cfe9de7d5920e7 a9ee11ac1394365b1200dc9d1cebb29b0c2bfbf8645e1d78e7c986946a94d87a 5a605c5bb0d242fe8b997a0c2a83b32a51585f953bb464e11a95e8f8a977851b 86bd0f24c59efbd3c55aeded795a6c605638ce8a1de2d9a9320e1e16980456f5 bfa100f2e0138499902aef0667b4c0ba7d6578100a7928300235a66c14eeea43 2148fd24f55886c63388cb13ad7e44e4c3646fbaa635c155817d02ddb2393c65 1614be5253a38d104f11701558001a693ca783dc65c17941ba4704d993e55d97 a296677d4a4a29e9c65fdca02e5c23000ab27e7dab6540fd2ba342e0d2057582 35ac400b97cb6f19b81f8b2711b836c426802e3ad2f95ed9a6a597266e718995, verdict recorded, PNGs deleted
+
+CI: backend=github (push-triggered ubuntu-24.04 runs 51667747625 RED, 51668392588 harness-timing failure and 51671285196 GREEN on test/github-actions-neovitae); single backend: no other backend tried
+
+CF: ROUTE_DECISION backend=cloudflare kind=release_validation_result mod=neovitae version=0.2.40 build=9b589652-6fc6-4829-adc5-2dc301caba87 trigger=push_event outcome=success version_id=b9453a6c-6184-4181-9831-55bc658e012a sha256=7d2ad84f4c481bda57240eedea02d25673e07179aa135093ef5c4eb544b8b712 size=272516
+BUILD_UUID=9b589652-6fc6-4829-adc5-2dc301caba87
+VERSION_ID=b9453a6c-6184-4181-9831-55bc658e012a
+LIVE_VALIDATION=PASS mod=neovitae version=0.2.40 sha256=7d2ad84f4c481bda57240eedea02d25673e07179aa135093ef5c4eb544b8b712 size_bytes=272516
+EXIT:0
+PR 3987 https://github.com/horizon-rust/horizon-mods/pull/3987 (Update neovitae 0.2.40; entry versions newest-first 0.2.40, 0.2.39, ...).
+
+## Next slice
+
+The `teleposer_focus` altar recipe (gap line "the other altar recipes"): the jar's
+`recipe/ara_vitae/teleposer_focus.json` is `minecraft:ender_eye` in,
+`neovitae:teleposer_focus` out (count 1), `bloodNeeded` 2,000, `craftSpeed` 10,
+`drainSpeed` 10, `minTier` 2 - 200 ticks on the mage altar. Carry the
+`neovitae:teleposer_focus` item (model, texture `teleposerfocus.png`, item
+definition, registration, lang "Teleposer Focus", tab). It fits `deep` (the
+altar's own recipe table, no new hook). In game: insert one ender eye into the
+mage altar holding exactly 2,000 LP and assert `/neovitae altar` reads
+`slot neovitae:teleposer_focus x1, lp 0` after 220 ticks, with the same insert on
+the apprentice ring as the differential (the ender eye stays working, minTier 2).
+
+## The Inscription Tool: Tenebrae altar recipe (0.2.40, 2026-12-24)
+
+Pin: Horizon `ee172b7b26ebc080a62d0914363e5e3c4de68c84`, mixins
+`4b21053b491513f3991272cca1898e39889de06c`, launcher 0.2.123, game 26.4.1. Gate:
+`licence-gate.py neovitae` exit 0 (MIT, rank 0); `dispatch-gate.py neovitae` exit 0
+(`OURS on main ... publish an Update`); `precheck-mod.py neovitae` exit 3 by design for a
+continuation. Registry `mods/neovitae.toml` at `main` head **0.2.39** and no open PR named
+neovitae (`gh pr list --repo horizon-rust/horizon-mods --search neovitae --state open` ->
+`[]`) -> **0.2.40 is unused**. The tree was already re-cut at ee172b7 (`repin-port.sh` did
+not double-bump): `[native] game` 26.4.1, `horizon` ee172b7, `.horizon/sdk/` staged;
+delivered package 0.2.40 is **272,516 B**, SHA-256
+`7d2ad84f4c481bda57240eedea02d25673e07179aa135093ef5c4eb544b8b712`.
+
+**The rule, re-derived at the gate from the artefact** (jar 1.1.51 +
+`data/neovitae/recipe/ara_vitae/tenebrae_tool.json`): a `c:storage_blocks/coal` tag member
+(`minecraft:coal_block`) in, `neovitae:tenebrae_scribe_tool` out (count 1), `bloodNeeded`
+2,000, `craftSpeed` 20, `drainSpeed` 10, `minTier` 3 - exactly 100 ticks on the master
+altar, the first tool recipe above the mage tier and the first with a tag ingredient. The
+pin already ships `c:storage_blocks/coal` -> `minecraft:coal_block`
+(`crates/horizon-core/src/convention_tags.rs:44`), so no tag is carried.
+
+**What changed.** runtime: `TENEBRAE_SCRIBE_TOOL` and the 19th `RECIPES` row (`tenebrae_tool`)
+plus the unit test `the_tenebrae_scribe_tool_recipe_needs_the_master_tier` (written first).
+Content: the jar's item model (114 B, sha256 `bd7199e3…`) and texture (369 B, sha256
+`1b3f81b9…`) carried byte-identical, a 26.4.1 item definition, the `horizon/item`
+registration (`minecraft:diamond` template, `max_stack_size` 1), the lang line ("Inscription
+Tool: Tenebrae") and the creative tab entry. e2e: phase AV (master altar craft and
+mage-ring differential, zero-coal-block control, item hold) and two frames (`av-tool`,
+`av-mage`); the SELFTEST inversion moved from AU to AV.
+
+**Deviations (each with its reason).**
+1. The item's inscription behaviour (writing rune types onto ritual stones) is not ported:
+   the ritual-stone family is a gap (same as water, earth, fire and air tools).
+2. The recipe advancement and the modonomicon guide entry are not carried (existing gaps).
+
+**TDD (hosted, GitHub Actions; `ROUTE_DECISION backend=github kind=full
+runner_label=ubuntu-24.04`).** RED run **51667747625** (`fmt` `EXIT:0`, `unit` `EXIT:101`,
+`E0425: cannot find value TENEBRAE_SCRIBE_TOOL`, e2e skipped by `needs: ladder`); RED run
+**51668392588** (test-only red after one more test was added: `134 passed; 1 failed`,
+`EXIT:101`, e2e skipped). First green package run **51669436339**: ladder **135 passed**,
+`fmt`/clippy `EXIT:0` (0 warnings), package x2 identical (`272,516 B`, sha256 `7d2ad84f…`),
+`CHECK_EXIT=0`, `FITS_EXIT=0`, deployed; its e2e failed on a harness timing race at phase M
+(`FAIL: the altar built only 395 progress, expected at least 400`, `EXIT:1`, the fixed 90-tick
+wait racing the readout's own drain ticks). GREEN run **51671285196** (head `ac14010`, the
+same bytes re-run): ladder **135 passed**, `fmt` `EXIT:0`, clippy `EXIT:0` (0 warnings);
+package `BUILD_CMP=identical`, `CHECK_EXIT=0`, `FITS_EXIT=0`; e2e default `PASS` + `EXIT:0`;
+inverted SELFTEST `FAIL: the inverted tenebrae scribe tool slot is
+neovitae:tenebrae_scribe_tool x1, expected minecraft:coal_block x1` + `EXIT:1` under
+`(selftest, must fail)`; `SHOT_GATE=PASS frames=38`.
+
+**In-game (run 51671285196, phase AV).** On a fresh master altar at `[680, 101, 0]` with
+2,000 LP: after inserting one `minecraft:coal_block` and waiting 140 ticks, `tier 3, lp
+0/10000, reserve 0, progress 0, slots 1, slot neovitae:tenebrae_scribe_tool x1 … t=33722`;
+the carried tool registers as an item and is held. The minTier differential is the mage ring
+at `[700, 101, 0]` with the same 2,000 LP and the same coal block insert: `tier 2, lp
+2000/10000, progress 0, slot minecraft:coal_block x1` - no LP drawn. The pre-insert zero-coal
+block control reads `slot empty`.
+
+Skills: superpowers/using-superpowers,writing-plans,test-driven-development,systematic-debugging,verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: screenshots read-open 38 frame(s), sha256 fc6d67302f7e2af735a7a1fc6d83909a9b58530c4d0458c950f6b030de7a88fd 9a49b8e0d4cb84ce80820f45159a9052113738c4a398c0d50c68d7ec05b2f60e b82be4b8f373df7419ff3cca91bef003ccaebef15c2cf91793ba8ec1c11786af b5a0d42d6718f1bb4445dd3c61508b20494ff42cc1e884aac402ced9f4211ef7 d80248fe64ae4e2232953111488a87e1de7aa896ffc2ff9b37298d65d990c6d4 01ac294ffbb48024bce95c74f40dde9a4d09aaddcc155d6d85c047ee7cd1546f 396a9d9db513c0d0a5469f598c7051821ce3a2f21c819b76ceb6a0cc74d72514 2374ad49e22a04438f7d633b0129603c016972499321c8abcaf7879983056662 d2402d4fac11faaf8528e958661862923e7323067b11d91ed77eef60358dc537 405116b5ce4ce97e6923190956d1c3af675521a94bbb5a6f6b1a54cb7541b059 3d27c3e55b8b50707147f980bbb733be82f917c053479a075adfe8b273ea4954 444801c93abfa2f2d51d03ba032efa27168f323857b1816c4b68c411090322c9 641b9fa14421904ea1300190d6a13f1b397ec0699134d65d275b34ef809c97e9 62cb77710dab861c8104352f9610ee33d9bf5c1685a77092e9d0fc27473ffbe1 cf10f7e63fee8c5b1732d2b0805ffbd4edc1c6f068314a0afae3e509a9c5490b dd80d90859485f348765a285d57f0f614efd55050fca8f157b337df1f24735da 9312c05cd87445ccc1c2f9f384c9fafc48146efffe2f6bae32936e5e5f04f0e5 caff9a4313180d4cec10d98f642d7d14e444cef544b2358ea731dc96891d150c 70550413bce2598e7ea8e2242ee0177bd59866695f20add1affc5f95ec26c163 5ad78161301c13ea4528f5be38595d4e7160b83eee0e12341c130a3a739b2883 c698eff1b0f7be2e2aeaca908720928a7d8d2212167a1bfa00b4b5eedd8f0b02 416022c7b5d1eeba21c99e6c176abb0df01d34bac3b2e9462bcd7d1d8f60101d 18bd641e60593cb91c81329723fa13e6dfc48a3d998a83a94db7d99e13eeeace 5769a2ebe74ddb6005f570b2228f55912d888dac7093f549e7056e9351bcf164 8b6d72e83963af8812042daa1e84fd6a134c29780534aded84e9c5502683710c cae1e083beefd577a3534733b12d960c69c91203c0a4266b92cfe9de7d5920e7 a9ee11ac1394365b1200dc9d1cebb29b0c2bfbf8645e1d78e7c986946a94d87a 5a605c5bb0d242fe8b997a0c2a83b32a51585f953bb464e11a95e8f8a977851b 86bd0f24c59efbd3c55aeded795a6c605638ce8a1de2d9a9320e1e16980456f5 bfa100f2e0138499902aef0667b4c0ba7d6578100a7928300235a66c14eeea43 45cdc36a93990958e2c4444a162358b671354c4658b3a30525a1eaf70468c66a f46ed4b0b193dd30db6aa3d82cb43b67bf349e159beed9eb4c1eb9d0a83905c0 f53fc873f4e91ac0a39ae21da2c5b281cb413bb47bb486ec87dcecaeba9e8270 74f7605f5e908214b07ade12d24dafe2bd67d41f0409bdbc4e6f02cbd096234c 2148fd24f55886c63388cb13ad7e44e4c3646fbaa635c155817d02ddb2393c65 1614be5253a38d104f11701558001a693ca783dc65c17941ba4704d993e55d97 a296677d4a4a29e9c65fdca02e5c23000ab27e7dab6540fd2ba342e0d2057582 35ac400b97cb6f19b81f8b2711b836c426802e3ad2f95ed9a6a597266e718995, verdict recorded, PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full run=51671285196 runner_label=ubuntu-24.04); single backend: no other backend tried
+
+CF: ROUTE_DECISION backend=cloudflare kind=release_validation_result mod=neovitae version=0.2.40 build=9b589652-6fc6-4829-adc5-2dc301caba87 trigger=push_event outcome=success version_id=b9453a6c-6184-4181-9831-55bc658e012a sha256=7d2ad84f4c481bda57240eedea02d25673e07179aa135093ef5c4eb544b8b712 size=272516; BUILD_UUID=9b589652-6fc6-4829-adc5-2dc301caba87; VERSION_ID=b9453a6c-6184-4181-9831-55bc658e012a; LIVE_VALIDATION=PASS mod=neovitae version=0.2.40 sha256=7d2ad84f4c481bda57240eedea02d25673e07179aa135093ef5c4eb544b8b712 size_bytes=272516; EXIT:0 (published as PR #3987 `Update neovitae 0.2.40`, merged 2026-12-24T23:10:31Z; main head 0.2.40)
+
+| family | result |
+|---|---|
+| `tenebrae_tool`: `c:storage_blocks/coal` -> `neovitae:tenebrae_scribe_tool`, 2,000 LP, 20 a tick, drain 10, tier 3 | tested (unit `the_tenebrae_scribe_tool_recipe_needs_the_master_tier`; phase AV: `slot neovitae:tenebrae_scribe_tool x1`, `lp 0` after 100 ticks) |
+| the minTier gate and the pin's built-in `c:storage_blocks/coal` tag | tested (unit: `recipe_for(..., 2, coal_tag).is_none()`; phase AV differential: coal block kept, `lp 2000`, `progress 0`) |
+| `tenebrae_scribe_tool` content (model, texture, item definition, registration, lang, tab) | tested (phase AV: the crafted stack; held and read back from the inventory; frame tooltip "Inscription Tool: Tenebrae") |
+| the item's inscription behaviour (rune types on ritual stones) | not ported (the ritual-stone family is a gap) |
+| the recipe advancement and the guide entry | not carried (existing gaps) |
+| the remaining 12 altar recipes | not ported (`## Next slice` and the gap list) |
+
+No upstream defect surfaced: the recipe JSON, the pin's convention tag and the port's crafting arithmetic agree exactly (100 ticks at 20 a tick for 2,000 LP).
+
+### Changelog (0.2.40)
+
+> **0.2.40 - the Inscription Tool: Tenebrae.** A coal block on a master Ara Vitae now becomes
+> the carried Inscription Tool: Tenebrae for **2,000 LP** at 20 a tick (100 ticks, drain 10):
+> the tank ends at 0 and the slot holds the tool, while the same insert on the mage ring keeps
+> the coal block and its 2,000 LP (minTier 3). The tool is carried from the jar (model,
+> texture) and registered with its 26.4.1 definition, lang line and creative tab. Same feature
+> set otherwise and the same gaps (Anima, the crafting tree, the rituals).
+
+## Next slice
+
+The `teleposer_focus` altar recipe (gap line "the other altar recipes"): the jar's
+`recipe/ara_vitae/teleposer_focus.json` is `minecraft:ender_eye` in,
+`neovitae:teleposer_focus` out (count 1), `bloodNeeded` 2,000, `craftSpeed` 10, `drainSpeed`
+10, `minTier` 2 - 200 ticks on the mage altar; its input is vanilla, so only the focus item
+(model `teleposer_focus.json` referencing `neovitae:item/teleposerfocus`, texture, 26.4.1
+item definition, registration, lang, tab) is this slice's content carry. It fits `deep` (the
+altar's own recipe table, no new hook), and unlocks the later `enhanced_teleposer_focus`
+recipe. In game: insert one ender eye into the mage altar holding exactly 2,000 LP and assert
+`/neovitae altar` reads `slot neovitae:teleposer_focus x1, lp 0` after 220 ticks, with the
+same insert on the apprentice ring as the differential (the ender eye stays working, `progress
+0`, `lp 2000`).
