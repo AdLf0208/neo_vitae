@@ -65,6 +65,8 @@ pub const AIR_SCRIBE_TOOL: &str = "neovitae:air_scribe_tool";
 pub const TENEBRAE_SCRIBE_TOOL: &str = "neovitae:tenebrae_scribe_tool";
 /// The Teleposer Focus: the mage altar's ender-eye recipe output.
 pub const TELEPOSER_FOCUS: &str = "neovitae:teleposer_focus";
+/// The Enhanced Teleposer Focus: the master altar's focus recipe output.
+pub const ENHANCED_TELEPOSER_FOCUS: &str = "neovitae:enhanced_teleposer_focus";
 /// The blank rune (the Capacity family's crafting base).
 #[allow(
     dead_code,
@@ -1507,7 +1509,7 @@ pub struct Recipe {
 }
 
 /// The altar recipes this slice carries, with their jar numbers.
-pub const RECIPES: [Recipe; 20] = [
+pub const RECIPES: [Recipe; 21] = [
     Recipe {
         id: "weak_blood_orb",
         input: Ingredient::Tag("c:gems/diamond"),
@@ -1722,6 +1724,17 @@ pub const RECIPES: [Recipe; 20] = [
         craft_speed: 10,
         drain_speed: 10,
         min_tier: 2,
+    },
+    // `enhanced_teleposer_focus.json`: one Teleposer Focus becomes the
+    // Enhanced Teleposer Focus, 10,000 LP at 20 a tick, drain 10, tier 3.
+    Recipe {
+        id: "enhanced_teleposer_focus",
+        input: Ingredient::Item(TELEPOSER_FOCUS),
+        output: ENHANCED_TELEPOSER_FOCUS,
+        lp: 10_000,
+        craft_speed: 20,
+        drain_speed: 10,
+        min_tier: 3,
     },
 ];
 
@@ -4958,5 +4971,50 @@ mod lantern_tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn the_enhanced_teleposer_focus_recipe_needs_the_master_tier() {
+        // recipe/ara_vitae/enhanced_teleposer_focus.json: one teleposer focus
+        // in, neovitae:enhanced_teleposer_focus out (count 1), 10,000 LP at
+        // 20 a tick - exactly 500 ticks - drain 10, minTier 3.
+        let no_tags = |_: &str, _: &str| false;
+        let recipe = recipe_for(TELEPOSER_FOCUS, 3, no_tags)
+            .expect("the Enhanced Teleposer Focus recipe is carried");
+        assert_eq!(recipe.id, "enhanced_teleposer_focus");
+        assert_eq!(recipe.input, Ingredient::Item(TELEPOSER_FOCUS));
+        assert_eq!(recipe.output, ENHANCED_TELEPOSER_FOCUS);
+        assert_eq!(recipe.lp, 10_000);
+        assert_eq!(recipe.craft_speed, 20);
+        assert_eq!(recipe.drain_speed, 10);
+        assert_eq!(recipe.min_tier, 3);
+        // The minTier differential: the same focus matches nothing at the
+        // mage tier, and an unrelated item is not a wildcard.
+        assert!(recipe_for(TELEPOSER_FOCUS, 2, no_tags).is_none());
+        assert!(recipe_for("minecraft:stone", 3, no_tags).is_none());
+        let mut altar = Altar::new();
+        altar.set_structure(3, RuneStats::NONE);
+        altar.add_lp(10_000);
+        let mut ticks = 0;
+        loop {
+            ticks += 1;
+            match altar.craft_tick(Some(recipe), 1) {
+                Craft::Done => break,
+                Craft::Working => assert!(ticks < 1_000),
+                Craft::Idle => panic!("the recipe went idle"),
+            }
+        }
+        assert_eq!(ticks, 500, "10,000 LP at 20 a tick");
+        assert_eq!((altar.lp, altar.progress), (0, 0));
+        // The dry differential: with no LP the same recipe bleeds 10 a tick.
+        let mut dry = Altar::new();
+        dry.set_structure(3, RuneStats::NONE);
+        dry.add_lp(45);
+        for _ in 0..3 {
+            assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
+        }
+        assert_eq!((dry.lp, dry.progress), (0, 45));
+        assert_eq!(dry.craft_tick(Some(recipe), 1), Craft::Working);
+        assert_eq!(dry.progress, 35, "drain 10 a tick");
     }
 }

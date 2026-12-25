@@ -49,7 +49,8 @@
     "neovitae:fire_scribe_tool",
     "neovitae:air_scribe_tool",
     "neovitae:tenebrae_scribe_tool",
-    "neovitae:teleposer_focus"
+    "neovitae:teleposer_focus",
+    "neovitae:enhanced_teleposer_focus"
   ],
   "title": "itemGroup.neovitae"
 }

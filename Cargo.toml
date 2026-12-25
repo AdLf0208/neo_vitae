@@ -7,7 +7,7 @@
 #
 # Cargo's name and version are not the mod's identity: horizon-mod.toml is.
 name = "neovitae"
-version = "0.2.41"
+version = "0.2.42"
 edition = "2024"
 license = "MIT"
 description = "Neo Vitae for Horizon: the Ara Vitae altar, its rune family, the fluid I/O and the weak orb"
